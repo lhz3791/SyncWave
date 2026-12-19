@@ -1,11 +1,11 @@
-SyncWave 0.1.0 - Third-party notices
+SyncWave 0.1.1 - Third-party notices
 ===================================
 
 The following notices cover Cargo dependencies for supported desktop targets,
 including build and test dependencies. Some components are platform-specific.
 They retain their respective licenses. Where multiple licenses are offered as
 alternatives, the choice is not cumulative. Identical texts are grouped below.
-The project license is available at https://github.com/lhz3791/SyncWave/blob/v0.1.0/LICENSE
+The project license is available at https://github.com/lhz3791/SyncWave/blob/v0.1.1/LICENSE
 
 Source code: each URL below downloads the corresponding unmodified source
 archive. In particular the MPL-2.0 source of option-ext 0.2.0 is available at

@@ -45,10 +45,10 @@ def sign(folder):
         raise SystemExit('Only stable X.Y.Z versions can be published')
     if os.environ.get('GITHUB_REF_NAME', 'v' + version) != 'v' + version:
         raise SystemExit('Tag does not match Cargo.toml version')
-    required = {f'syncwave_{version}_amd64.deb', f'SyncWave_{version}_x64-setup.exe',
-                'SyncWave_portable.exe'}
+    required = {f'syncwave_{version}_amd64.deb', f'syncwave-{version}-1.x86_64.rpm',
+                f'SyncWave_{version}_x64-setup.exe', 'SyncWave_portable.exe'}
     mac = {f'SyncWave_{version}_{arch}.dmg' for arch in ('arm64', 'x86_64')}
-    allowed = required | mac | {f'syncwave_{version}_arm64.deb'}
+    allowed = required | mac | {f'syncwave_{version}_arm64.deb', f'syncwave-{version}-1.aarch64.rpm'}
     names = {p.name for p in folder.iterdir()}
     if not required <= names or not names & mac or not names <= allowed:
         raise SystemExit('Expected only fresh Linux, Windows and macOS artifacts in release folder')

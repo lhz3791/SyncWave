@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -30,15 +30,17 @@ jobs:
           workspaces: src-tauri -> target
       - name: Install GTK
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev xvfb xauth x11-utils xclip dbus-daemon python3-dbus python3-gi
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev xvfb xauth x11-utils xclip dbus-daemon python3-dbus python3-gi rpm rpm2cpio cpio
       - name: Test native targets
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Verify publisher and updater interoperability
         if: runner.os == 'Linux'
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml openssl_publisher -- --ignored
-      - name: Debian package
+      - name: Build and verify Debian and RPM packages
         if: runner.os == 'Linux'
-        run: scripts/package-linux.sh
+        run: |
+          scripts/package-linux.sh all
+          scripts/test-linux-packages.sh
       - name: Smoke test tray, clipboard, windows and single instance
         if: runner.os == 'Linux'
         run: xvfb-run -a dbus-run-session -- /usr/bin/python3 scripts/test-linux-native.py src-tauri/target/release/syncwave
@@ -58,6 +60,7 @@ jobs:
           path: |
             dist/*.exe
             dist/*.deb
+            dist/*.rpm
             dist/*.dmg
 
   release:

@@ -94,6 +94,7 @@ async fn openssl_publisher_matches_client() {
     std::fs::create_dir(&folder).unwrap();
     let packages = [
         Package::Deb("amd64"),
+        Package::Rpm("x86_64"),
         Package::Windows,
         Package::Portable,
         Package::Dmg("arm64"),
@@ -101,17 +102,20 @@ async fn openssl_publisher_matches_client() {
     for package in &packages {
         std::fs::write(folder.join(package.filename(CURRENT)), b"release fixture").unwrap();
     }
-    let status = invoke("sign", &folder)
-        .env("SYNCWAVE_UPDATE_REPO", "example/project")
+    let mut sign = invoke("sign", &folder);
+    sign.env("SYNCWAVE_UPDATE_REPO", "example/project")
         .env("GITHUB_REF_NAME", format!("v{CURRENT}"))
         .env("SYNCWAVE_UPDATE_PUBLIC_KEY", key)
         .env(
             "SYNCWAVE_UPDATE_PRIVATE_KEY",
             std::fs::read_to_string(pem).unwrap(),
-        )
-        .status()
-        .unwrap();
-    assert!(status.success());
+        );
+    let rpm = folder.join(Package::Rpm("x86_64").filename(CURRENT));
+    std::fs::remove_file(&rpm).unwrap();
+    assert!(!sign.output().unwrap().status.success());
+    assert!(!folder.join("update.json").exists());
+    std::fs::write(rpm, b"rpm fixture").unwrap();
+    assert!(sign.status().unwrap().success());
     let bytes = std::fs::read(folder.join("update.json")).unwrap();
     let src = Source::new("example/project", key).unwrap();
     let manifest = src.verify(&bytes, "0.0.0").unwrap().unwrap();
@@ -126,9 +130,21 @@ async fn openssl_publisher_matches_client() {
 
 #[test]
 fn package_names_match_build_scripts() {
+    for (arch, rpm, expected) in [
+        ("x86_64", false, "syncwave_1.2.3_amd64.deb"),
+        ("aarch64", false, "syncwave_1.2.3_arm64.deb"),
+        ("x86_64", true, "syncwave-1.2.3-1.x86_64.rpm"),
+        ("aarch64", true, "syncwave-1.2.3-1.aarch64.rpm"),
+    ] {
+        let package = Package::linux(arch, rpm).unwrap();
+        assert_eq!(package.filename("1.2.3"), expected);
+        assert_eq!(
+            package.linux_installer()[0],
+            if rpm { "/usr/bin/rpm" } else { "/usr/bin/dpkg" }
+        );
+    }
+    assert!(Package::linux("i686", true).is_err());
     for (os, arch, portable, expected) in [
-        ("linux", "x86_64", false, "syncwave_1.2.3_amd64.deb"),
-        ("linux", "aarch64", false, "syncwave_1.2.3_arm64.deb"),
         ("windows", "x86_64", false, "SyncWave_1.2.3_x64-setup.exe"),
         ("windows", "x86_64", true, "SyncWave_portable.exe"),
         ("macos", "aarch64", false, "SyncWave_1.2.3_arm64.dmg"),

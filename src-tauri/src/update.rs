@@ -138,16 +138,41 @@ impl<'a> Source<'a> {
 #[derive(PartialEq, Eq, Debug)]
 enum Package {
     Deb(&'static str),
+    Rpm(&'static str),
     Windows,
     Portable,
     Dmg(&'static str),
 }
 
+// 发行版可能同时安装两套工具（例如在 Ubuntu 上打 RPM）。此时看程序归属，
+// 而不是根据 rpm 命令是否存在猜测。仅在用户检查到新版本时执行。
+async fn uses_rpm() -> bool {
+    if !Path::new("/usr/bin/rpm").is_file() {
+        return false;
+    }
+    if !Path::new("/usr/bin/dpkg").is_file() {
+        return true;
+    }
+    Command::new("/usr/bin/rpm")
+        .args(["-qf", "/usr/bin/syncwave", "--qf", "%{NAME}"])
+        .output()
+        .await
+        .is_ok_and(|out| out.status.success() && out.stdout == b"syncwave")
+}
+
 impl Package {
+    fn linux(arch: &str, rpm: bool) -> Result<Self> {
+        match (arch, rpm) {
+            ("x86_64", false) => Ok(Self::Deb("amd64")),
+            ("aarch64", false) => Ok(Self::Deb("arm64")),
+            ("x86_64", true) => Ok(Self::Rpm("x86_64")),
+            ("aarch64", true) => Ok(Self::Rpm("aarch64")),
+            _ => Err("此平台暂不支持在线更新。".into()),
+        }
+    }
+
     fn target(os: &str, arch: &str, portable: bool) -> Result<Self> {
         match (os, arch) {
-            ("linux", "x86_64") => Ok(Self::Deb("amd64")),
-            ("linux", "aarch64") => Ok(Self::Deb("arm64")),
             ("windows", "x86_64") if portable => Ok(Self::Portable),
             ("windows", "x86_64") => Ok(Self::Windows),
             ("macos", "aarch64") => Ok(Self::Dmg("arm64")),
@@ -156,9 +181,18 @@ impl Package {
         }
     }
 
+    fn linux_installer(&self) -> &'static [&'static str] {
+        match self {
+            Self::Deb(_) => &["/usr/bin/dpkg", "--refuse-downgrade", "--install"],
+            Self::Rpm(_) => &["/usr/bin/rpm", "--upgrade"],
+            _ => unreachable!(),
+        }
+    }
+
     fn filename(&self, version: &str) -> String {
         match self {
             Self::Deb(arch) => format!("syncwave_{version}_{arch}.deb"),
+            Self::Rpm(arch) => format!("syncwave-{version}-1.{arch}.rpm"),
             Self::Windows => format!("SyncWave_{version}_x64-setup.exe"),
             Self::Portable => "SyncWave_portable.exe".into(),
             Self::Dmg(arch) => format!("SyncWave_{version}_{arch}.dmg"),
@@ -325,7 +359,11 @@ async fn run(core: &Core) -> Result<()> {
         let installed = Path::new(&root).join("SyncWave").join("syncwave.exe");
         !installed.as_os_str().eq_ignore_ascii_case(exe.as_os_str())
     });
-    let package = Package::target(std::env::consts::OS, std::env::consts::ARCH, portable)?;
+    let package = if cfg!(target_os = "linux") {
+        Package::linux(std::env::consts::ARCH, uses_rpm().await)?
+    } else {
+        Package::target(std::env::consts::OS, std::env::consts::ARCH, portable)?
+    };
     let version = manifest.version;
     let name = package.filename(&version);
     let asset = manifest
@@ -391,12 +429,12 @@ async fn install(
     let title = format!("v{version} 已通过签名与文件校验");
     let manual = match package {
         Package::Portable => Some("退出 SyncWave 后，用下载的程序替换旧的便携版。"),
-        Package::Deb(_)
+        Package::Deb(_) | Package::Rpm(_)
             if exe != Path::new("/usr/bin/syncwave")
                 || !Path::new("/usr/bin/pkexec").is_file()
-                || !Path::new("/usr/bin/dpkg").is_file() =>
+                || !Path::new(package.linux_installer()[0]).is_file() =>
         {
-            Some("请使用系统软件安装器打开此 Debian 包，安装后从系统菜单启动新版本。")
+            Some("请使用系统软件安装器打开此安装包，安装后从系统菜单启动新版本。")
         }
         _ => None,
     };
@@ -410,6 +448,7 @@ async fn install(
     }
     let question = match package {
         Package::Deb(_) => "是否通过系统授权安装 Debian 包？安装成功后可选择重启 SyncWave。",
+        Package::Rpm(_) => "是否通过系统授权升级 RPM 包？安装成功后可选择重启 SyncWave。",
         Package::Dmg(_) => {
             "是否打开磁盘映像并退出 SyncWave？请将新版拖入「应用程序」替换旧版后重新打开。"
         }
@@ -430,10 +469,10 @@ async fn install(
         return Err("正在传输文件或图片，请在传输完成后重试。".into());
     }
     match package {
-        Package::Deb(_) => {
+        Package::Deb(_) | Package::Rpm(_) => {
             core.emit(Event::Status(Page::Settings, "正在等待系统安装…".into()));
             let status = Command::new("/usr/bin/pkexec")
-                .args(["/usr/bin/dpkg", "--refuse-downgrade", "--install"])
+                .args(package.linux_installer())
                 .arg(dest)
                 .status()
                 .await
