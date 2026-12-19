@@ -1,0 +1,89 @@
+name: build
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  SYNCWAVE_UPDATE_REPO: ${{ github.repository }}
+  SYNCWAVE_UPDATE_PUBLIC_KEY: ${{ vars.SYNCWAVE_UPDATE_PUBLIC_KEY }}
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Install GTK
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev xvfb xauth x11-utils xclip dbus-daemon python3-dbus python3-gi
+      - name: Test native targets
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Verify publisher and updater interoperability
+        if: runner.os == 'Linux'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml openssl_publisher -- --ignored
+      - name: Debian package
+        if: runner.os == 'Linux'
+        run: scripts/package-linux.sh
+      - name: Smoke test tray, clipboard, windows and single instance
+        if: runner.os == 'Linux'
+        run: xvfb-run -a dbus-run-session -- /usr/bin/python3 scripts/test-linux-native.py src-tauri/target/release/syncwave
+      - name: NSIS and portable executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y }
+          ./scripts/package-windows.ps1
+      - name: App bundle and disk image
+        if: runner.os == 'macOS'
+        run: scripts/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SyncWave-${{ runner.os }}-${{ runner.arch }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.deb
+            dist/*.dmg
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: native
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: SyncWave-*
+          merge-multiple: true
+      - name: Sign update metadata for this stable tag
+        env:
+          SYNCWAVE_UPDATE_PRIVATE_KEY: ${{ secrets.SYNCWAVE_UPDATE_PRIVATE_KEY }}
+        run: python3 scripts/release.py sign release-assets
+      - name: Stage draft for maintainer review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release-assets
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes ./*

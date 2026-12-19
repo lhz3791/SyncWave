@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">SyncWave · 同频</title>
+  <defs>
+    <linearGradient id="lime" x1=".28" y1="0" x2=".74" y2="1">
+      <stop stop-color="#efff78"/>
+      <stop offset=".32" stop-color="#dbff46"/>
+      <stop offset=".56" stop-color="#b6fc39"/>
+      <stop offset="1" stop-color="#20e6a7"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".1" cy=".04" r=".66">
+      <stop stop-color="#fffec7" stop-opacity=".56"/>
+      <stop offset="1" stop-color="#f4ff9a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".58"/>
+      <stop offset=".48" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#006d56" stop-opacity=".25"/>
+    </linearGradient>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="182" y1="72" x2="305" y2="425">
+      <stop stop-color="#1b3744"/>
+      <stop offset=".36" stop-color="#0a1c25"/>
+      <stop offset=".72" stop-color="#07161f"/>
+      <stop offset="1" stop-color="#102434"/>
+    </linearGradient>
+    <path id="tile" d="M256 4C367 4 422 4 465 47S508 145 508 256 508 422 465 465 367 508 256 508 90 508 47 465 4 367 4 256 4 90 47 47 145 4 256 4Z"/>
+    <!-- Two equal 112° arcs on one orbit. Keep the gaps open at 16 px. -->
+    <g id="signal">
+      <path d="M126.25 337.08A153 153 0 0 1 229.43 105.32"
+            stroke="url(#ink)" stroke-width="68" stroke-linecap="round" fill="none"/>
+      <circle cx="213" cy="299" r="41" fill="url(#ink)"/>
+    </g>
+  </defs>
+  <use xlink:href="#tile" fill="url(#lime)"/>
+  <use xlink:href="#tile" fill="url(#light)" stroke="url(#rim)" stroke-width="3"/>
+  <use xlink:href="#signal"/>
+  <use xlink:href="#signal" transform="rotate(180 256 256)"/>
+</svg>

@@ -1,0 +1,70 @@
+/* GTK 3 主题提供前景和背景色，类型仅用小面积的彩色图标区分。 */
+.ds-history {
+  background-color: mix(@theme_base_color, @theme_fg_color, 0.047);
+  color: @theme_fg_color;
+}
+.ds-history viewport { background: transparent; }
+.ds-history .clip-head { padding: 16px 18px 11px; }
+.ds-history entry.search {
+  background: @theme_base_color;
+  border: 1px solid alpha(@theme_fg_color, 0.12);
+  border-radius: 11px;
+  min-height: 38px;
+  padding: 0 12px;
+  box-shadow: 0 1px 2px alpha(black, 0.03);
+}
+.ds-history entry.search:focus { border-color: alpha(#697ff7, 0.55); }
+.ds-history entry.search image { color: alpha(@theme_fg_color, 0.63); }
+.ds-history entry.search image.left { margin-right: 7px; }
+.ds-history button {
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+  background: transparent;
+  box-shadow: none;
+  text-shadow: none;
+  border: none;
+  outline-color: alpha(#788cfa, 0.85);
+  outline-width: 1px;
+  outline-offset: -2px;
+  border-radius: 9px;
+  color: @theme_fg_color;
+}
+.ds-history button.clip-tab {
+  padding: 5px 13px;
+  border-radius: 16px;
+  color: alpha(@theme_fg_color, 0.73);
+  font-size: 0.93em;
+}
+.ds-history button.clip-tab:hover, .ds-history button.clip-more:hover,
+.ds-history button.clip-more:checked { background: alpha(@theme_fg_color, 0.08); }
+.ds-history button.clip-tab:checked { background: #5467d8; color: white; font-weight: bold; }
+.ds-history .clip-list { padding: 1px 17px 16px; }
+.ds-history .clip-row {
+  background: @theme_base_color;
+  border: 1px solid alpha(@theme_fg_color, 0.075);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px alpha(black, 0.035);
+  padding-right: 7px;
+}
+.ds-history .clip-copy, .ds-history .clip-pending { padding: 10px 10px 10px 13px; }
+.ds-history .clip-copy:hover { background: alpha(#7186fa, 0.07); }
+.ds-history .clip-copy:active { background: alpha(#7186fa, 0.16); }
+.ds-history .clip-more { min-width: 31px; min-height: 31px; }
+.ds-history .clip-more, .ds-history .clip-glyph { color: alpha(@theme_fg_color, 0.57); }
+.ds-history .clip-copy:hover .clip-glyph, .ds-history button.clip-more:hover { color: mix(@theme_fg_color, #667cff, 0.85); }
+.ds-history .clip-title { font-weight: 500; }
+.ds-history .clip-muted { color: alpha(@theme_fg_color, 0.70); font-size: 0.87em; }
+.ds-history .clip-icon { padding: 9px; border-radius: 10px; }
+.ds-history .clip-link { color: mix(@theme_fg_color, #4387ff, 0.85); background: alpha(#488fff, 0.12); }
+.ds-history .clip-text { color: mix(@theme_fg_color, #9268f5, 0.84); background: alpha(#9569f6, 0.13); }
+.ds-history .clip-file { color: mix(@theme_fg_color, #ec971e, 0.85); background: alpha(#f5a030, 0.14); }
+.ds-history .clip-image { color: mix(@theme_fg_color, #1cb18c, 0.82); background: alpha(#24bb93, 0.12); }
+.ds-history button.clip-download { padding: 6px 10px; margin-right: 5px; color: mix(@theme_fg_color, #627bff, 0.79); background: alpha(#7287eb, 0.13); font-size: 0.91em; }
+.ds-history button.clip-download:hover { background: alpha(#7287eb, 0.22); }
+.ds-history button.clip-action { padding: 8px 12px; }
+.ds-history button.clip-action:hover { background: alpha(@theme_fg_color, 0.08); }
+.ds-history button.clip-delete { color: mix(@theme_fg_color, #fa4545, 0.78); }
+.ds-history button.clip-delete:hover { background: alpha(#ef5757, 0.10); }
+.ds-history .clip-empty { color: alpha(@theme_fg_color, 0.61); }
+.ds-history .ds-toast { background: #272d40; color: white; padding: 9px 16px; border-radius: 10px; }

@@ -1,0 +1,65 @@
+/* GTK 3 原生控件；所有表面与分隔线均从系统主题混色。 */
+.ds-settings {
+  background-color: mix(@theme_base_color, @theme_fg_color, 0.044);
+  color: @theme_fg_color;
+}
+.ds-settings viewport { background-color: transparent; }
+.ds-settings .ds-card {
+  background-color: @theme_base_color;
+  border: 1px solid alpha(@theme_fg_color, 0.085);
+  border-radius: 13px;
+  box-shadow: 0 1px 2px alpha(black, 0.045);
+}
+.ds-settings .ds-heading { font-weight: bold; font-size: 1.02em; padding-left: 3px; }
+.ds-settings .ds-name { font-weight: bold; font-size: 1.34em; }
+.ds-settings .ds-title { font-weight: bold; }
+.ds-settings .ds-muted { font-size: 0.88em; color: alpha(@theme_fg_color, 0.74); }
+.ds-settings .ds-symbol { color: mix(@theme_fg_color, #6c80e4, 0.54); }
+.ds-settings .ds-value, .ds-settings .ds-accent, .ds-settings .ds-pin {
+  color: mix(@theme_fg_color, #546ce5, 0.78);
+  font-weight: bold;
+}
+.ds-settings .ds-badge {
+  border-radius: 20px;
+  padding: 5px 11px;
+  font-weight: bold;
+  font-size: 0.86em;
+  color: alpha(@theme_fg_color, 0.76);
+  background-color: alpha(@theme_fg_color, 0.07);
+}
+.ds-settings .ds-on { color: mix(@theme_fg_color, #009565, 0.63); background-color: alpha(#20bf86, 0.12); }
+.ds-settings .ds-avatar {
+  color: mix(@theme_fg_color, #697ff7, 0.82);
+  background-color: alpha(#7287eb, 0.13);
+  padding: 10px;
+  border-radius: 11px;
+}
+.ds-settings .ds-device { padding: 12px 16px; }
+.ds-settings .ds-storage { padding: 11px 16px; }
+.ds-settings .ds-option { padding: 13px 16px; }
+.ds-settings .ds-bottom, .ds-settings .ds-device + .ds-device { border-top: 1px solid alpha(@theme_fg_color, 0.09); }
+.ds-settings .ds-right { border-left: 1px solid alpha(@theme_fg_color, 0.09); }
+.ds-settings button { border-radius: 8px; }
+.ds-settings button.flat { min-height: 24px; min-width: 0; padding: 2px 5px; }
+.ds-settings button.ds-edit { padding: 1px 3px; }
+.ds-settings button.ds-icon-button { min-width: 20px; }
+.ds-settings button.ds-search { font-size: 0.92em; min-height: 18px; }
+.ds-settings button.ds-search image { margin-right: 4px; }
+.ds-settings button.ds-secondary {
+  padding: 4px 12px;
+  min-height: 22px;
+  font-size: 0.91em;
+  font-weight: normal;
+  border: 1px solid alpha(@theme_fg_color, 0.11);
+  background: alpha(@theme_fg_color, 0.035);
+  color: @theme_fg_color;
+  box-shadow: none;
+  text-shadow: none;
+}
+.ds-settings button.ds-secondary:hover, .ds-settings button.flat:hover { background: alpha(@theme_fg_color, 0.09); }
+.ds-settings button.ds-unpair:hover { background: alpha(#e25959, 0.1); color: mix(@theme_fg_color, #f04848, 0.8); }
+.ds-settings switch { min-height: 22px; min-width: 40px; border-radius: 20px; }
+.ds-settings switch:checked { background: #586ee0; border-color: #586ee0; }
+.ds-settings switch slider { min-height: 18px; min-width: 18px; border-radius: 50%; }
+.ds-settings entry { min-height: 28px; border-radius: 7px; }
+.ds-settings .ds-toast { background-color: #272d40; color: white; padding: 9px 16px; border-radius: 10px; }

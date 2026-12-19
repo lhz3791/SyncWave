@@ -1,0 +1,102 @@
+[package]
+name = "syncwave"
+version = "0.1.0"
+description = "跨设备剪贴板同步：文本和图片自动同步，文件按需传输"
+publish = false
+license = "MIT"
+authors = ["SyncWave contributors"]
+repository = "https://github.com/lhz3791/SyncWave"
+edition = "2021"
+rust-version = "1.89"
+
+[features]
+# 仅在隔离环境编译无人值守配对，正式安装包不得开启。
+e2e = []
+
+[lib]
+name = "syncwave_lib"
+# 仅桌面端：应用和 examples 只需要 Rust 库，不构建移动端 FFI 产物。
+crate-type = ["rlib"]
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+[dependencies]
+open = "5"
+semver = "1"
+tempfile = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "fs", "time", "sync", "process"] }
+mdns-sd = "0.21"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+aes-gcm = "0.10"
+hkdf = "0.12"
+spake2 = "0.4"
+rand = "0.8"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+dirs = "6"
+parking_lot = "0.12"
+thiserror = "2"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+uuid = { version = "1", features = ["v4"] }
+if-addrs = "0.15"
+
+# sha2 按平台拆：asm feature 需要 C 汇编器（SHA-NI/NEON 汇编），
+# Linux/macOS 开；Windows 构建机只有 MSVC、无 GNU 语法汇编器，走纯 Rust 路径
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+sha2 = { version = "0.10", features = ["asm"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+percent-encoding = "2"
+wl-clipboard-rs = "0.9"
+x11-clipboard = "0.9"
+x11rb = { version = "0.13", features = ["xfixes"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+sha2 = "0.10"
+arboard = "3"
+clipboard-win = "5"
+winreg = "0.56"
+windows-sys = { version = "0.59", features = [
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_LibraryLoader",
+  "Win32_System_SystemServices",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_Storage_FileSystem",
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+arboard = "3"
+objc2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSData", "NSGeometry", "NSRange", "NSURL", "NSUserNotification", "NSNotification", "NSObject"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std", "objc2-core-foundation", "NSApplication", "NSAlert", "NSBox", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSSwitch", "NSEvent", "NSFont", "NSImage", "NSImageView",
+  "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScrollView", "NSClipView", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSTextField", "NSView", "NSWindow", "NSGraphics",
+] }
+
+# 开发时保留本项目的调试符号，不为第三方库生成完整调试信息。
+[profile.dev.package."*"]
+debug = 0
+
+[profile.release]
+opt-level = 3        # 速度优先：性能实测瓶颈在 CPU（AEAD/SHA 软实现），
+                     # "z" 会把加解密吞吐砍半以上；体积代价见 dist 实测
+lto = true
+codegen-units = 1
+panic = "abort"      # 去 unwind 表，显著缩小二进制
+strip = true
