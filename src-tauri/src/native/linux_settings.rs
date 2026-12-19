@@ -1,5 +1,6 @@
 //! GTK 设置面板。展示和编辑分开，设备刷新时保留正在输入的内容。
 use super::{button, class, icon, label, text, Action, Core, Page, Row, Setting};
+use crate::i18n::tr;
 use crate::{commands, native::Discovery};
 use gtk::{
     gdk,
@@ -54,9 +55,9 @@ impl Editor {
         stack.set_hhomogeneous(false);
         stack.set_halign(if is_limit { Align::End } else { Align::Start });
         let tip = if is_limit {
-            "修改接收目录上限（GB）"
+            tr("修改接收目录上限（GB）", "Edit download limit (GB)")
         } else {
-            "修改设备名称"
+            tr("修改设备名称", "Rename this device")
         };
         let read = gtk::Button::new();
         read.set_tooltip_text(Some(tip));
@@ -87,9 +88,12 @@ impl Editor {
         if is_limit {
             edit.add(&gtk::Label::new(Some("GB")));
         }
-        let save = icon_button("object-select-symbolic", "保存（Enter）");
+        let save = icon_button(
+            "object-select-symbolic",
+            tr("保存（Enter）", "Save (Enter)"),
+        );
         class(&save, "ds-accent");
-        let cancel = icon_button("window-close-symbolic", "取消（Esc）");
+        let cancel = icon_button("window-close-symbolic", tr("取消（Esc）", "Cancel (Esc)"));
         edit.add(&save);
         edit.add(&cancel);
         stack.add_named(&edit, "edit");
@@ -194,7 +198,10 @@ impl Settings {
         identity.set_hexpand(true);
         let name = Editor::new(core, false);
         identity.add(&name.stack);
-        let caption = text("这台设备  ·  Linux", "ds-muted");
+        let caption = text(
+            tr("这台设备  ·  Linux", "This device  ·  Linux"),
+            "ds-muted",
+        );
         caption.set_margin_start(4);
         identity.add(&caption);
         top.add(&identity);
@@ -204,8 +211,13 @@ impl Settings {
         top.add(&badge);
         root.add(&top);
 
-        let (devices, head) = section("设备与配对");
-        let find = button(core, Page::Settings, "查找设备", Action::Discover);
+        let (devices, head) = section(tr("设备与配对", "Devices & pairing"));
+        let find = button(
+            core,
+            Page::Settings,
+            tr("查找设备", "Find devices"),
+            Action::Discover,
+        );
         class(&find, "flat");
         class(&find, "ds-search");
         class(&find, "ds-accent");
@@ -219,8 +231,14 @@ impl Settings {
         class(&network, "ds-avatar");
         empty.add(&network);
         let hint = gtk::Box::new(Vertical, 3);
-        hint.add(&text("尚未发现设备", "ds-title"));
-        hint.add(&text("在另一台设备上打开同频，然后查找设备", "ds-muted"));
+        hint.add(&text(tr("尚未发现设备", "No devices found"), "ds-title"));
+        hint.add(&text(
+            tr(
+                "在另一台设备上打开同频，然后查找设备",
+                "Open SyncWave on another computer, then search again.",
+            ),
+            "ds-muted",
+        ));
         empty.add(&hint);
         empty.show_all();
         empty.set_no_show_all(true);
@@ -230,22 +248,40 @@ impl Settings {
         devices.add(&device_box);
         root.add(&devices);
 
-        let (options, _) = section("同步与偏好");
+        let (options, _) = section(tr("同步与偏好", "Sync & preferences"));
         let grid = gtk::Grid::new();
         grid.set_column_homogeneous(true);
         class(&grid, "ds-card");
         let mut switches = vec![];
         for (i, key) in Setting::ALL.into_iter().enumerate() {
             let (symbol, hint) = match key {
-                Setting::Sync => ("view-refresh-symbolic", "自动同步文本和图片，文件按需下载"),
+                Setting::Sync => (
+                    "view-refresh-symbolic",
+                    tr(
+                        "自动同步文本和图片，文件按需下载",
+                        "Sync text and images automatically. Download files on demand.",
+                    ),
+                ),
                 Setting::Notify => (
                     "preferences-system-notifications-symbolic",
-                    "收到剪贴板内容时显示系统通知",
+                    tr(
+                        "收到剪贴板内容时显示系统通知",
+                        "Show a notification when clipboard content arrives",
+                    ),
                 ),
-                Setting::Autostart => ("system-shutdown-symbolic", "登录后自动在托盘运行"),
+                Setting::Autostart => (
+                    "system-shutdown-symbolic",
+                    tr(
+                        "登录后自动在托盘运行",
+                        "Start in the system tray when you sign in",
+                    ),
+                ),
                 Setting::Tailscale => (
                     "network-workgroup-symbolic",
-                    "通过 Tailscale 查找其他网络上的设备",
+                    tr(
+                        "通过 Tailscale 查找其他网络上的设备",
+                        "Find computers on other networks using Tailscale",
+                    ),
                 ),
             };
             let cell = gtk::Box::new(Horizontal, 10);
@@ -274,9 +310,15 @@ impl Settings {
                 switch.set_tooltip_text(Some(hint));
             } else {
                 cell.set_tooltip_text(Some(if key == Setting::Tailscale {
-                    "未找到 Tailscale，请先安装后重新打开设置"
+                    tr(
+                        "未找到 Tailscale，请先安装后重新打开设置",
+                        "Install Tailscale, then reopen Settings.",
+                    )
                 } else {
-                    "多实例调试时无法修改开机启动"
+                    tr(
+                        "多实例调试时无法修改开机启动",
+                        "Login settings are unavailable in multi-instance mode.",
+                    )
                 }));
             }
             let c = core.clone();
@@ -292,7 +334,7 @@ impl Settings {
         options.add(&grid);
         root.add(&options);
 
-        let (files, _) = section("文件接收");
+        let (files, _) = section(tr("文件接收", "Downloads"));
         let storage = card();
         let folder = gtk::Box::new(Horizontal, 12);
         class(&folder, "ds-storage");
@@ -300,14 +342,19 @@ impl Settings {
         class(&img, "ds-symbol");
         folder.add(&img);
         let path = gtk::Box::new(Vertical, 3);
-        path.add(&label("接收目录"));
+        path.add(&label(tr("接收目录", "Download folder")));
         let location = text(&s.receive_dir, "ds-muted");
         location.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         location.set_tooltip_text(Some(&s.receive_dir));
         location.set_selectable(true);
         path.add(&location);
         folder.add(&path);
-        let open = button(core, Page::Settings, "打开目录", Action::ReceiveDir);
+        let open = button(
+            core,
+            Page::Settings,
+            tr("打开目录", "Open folder"),
+            Action::ReceiveDir,
+        );
         class(&open, "ds-secondary");
         open.set_valign(Align::Center);
         folder.add(&open);
@@ -319,8 +366,14 @@ impl Settings {
         class(&img, "ds-symbol");
         quota.add(&img);
         let info = gtk::Box::new(Vertical, 3);
-        info.add(&label("容量上限"));
-        info.add(&text("达到上限后暂停下载，不删除已有文件", "ds-muted"));
+        info.add(&label(tr("容量上限", "Storage limit")));
+        info.add(&text(
+            tr(
+                "达到上限后暂停下载，不删除已有文件",
+                "At the limit, downloads stop. Files stay.",
+            ),
+            "ds-muted",
+        ));
         quota.add(&info);
         let limit = Editor::new(core, true);
         quota.add(&limit.stack);
@@ -333,7 +386,17 @@ impl Settings {
             concat!("SyncWave  ·  v", env!("CARGO_PKG_VERSION")),
             "ds-muted",
         ));
-        let update = gtk::Button::with_label("检查更新");
+        let language = button(
+            core,
+            Page::Settings,
+            crate::native::language_button(),
+            Action::SwitchLanguage,
+        );
+        class(&language, "flat");
+        class(&language, "ds-accent");
+        language.set_tooltip_text(Some(tr("切换到英文", "Switch to Simplified Chinese")));
+        about.add(&language);
+        let update = gtk::Button::with_label(tr("检查更新", "Check for updates"));
         class(&update, "flat");
         class(&update, "ds-accent");
         update.connect_clicked(|_| super::post(super::Event::CheckUpdate));
@@ -363,10 +426,10 @@ impl Settings {
             switch.set_active(key.get(&s));
         }
         if s.sync_enabled {
-            self.badge.set_text("●  同步已开启");
+            self.badge.set_text(tr("●  同步已开启", "●  Sync on"));
             class(&self.badge, "ds-on");
         } else {
-            self.badge.set_text("同步已暂停");
+            self.badge.set_text(tr("同步已暂停", "Sync paused"));
             self.badge.style_context().remove_class("ds-on");
         }
     }

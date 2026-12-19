@@ -1,4 +1,6 @@
 //! 只管理当前用户的登录项。新项写入成功后再移除可识别的旧版登录项。
+#[cfg(unix)]
+use crate::i18n::tr;
 use std::io;
 
 #[cfg(target_os = "windows")]
@@ -50,7 +52,12 @@ pub fn set(enabled: bool) -> io::Result<()> {
             "<string>com.datashare.desktop</string>",
         )
     });
-    let (path, old, marker) = paths.ok_or_else(|| io::Error::other("找不到用户配置目录"))?;
+    let (path, old, marker) = paths.ok_or_else(|| {
+        io::Error::other(tr(
+            "找不到用户配置目录",
+            "User configuration folder not found",
+        ))
+    })?;
     if enabled {
         write_entry(&path)?;
     } else {
@@ -67,9 +74,9 @@ fn write_entry(path: &std::path::Path) -> io::Result<()> {
     let exe = std::env::current_exe()?;
     let exe = exe
         .to_str()
-        .ok_or_else(|| io::Error::other("启动路径不是 UTF-8"))?;
+        .ok_or_else(|| io::Error::other(tr("启动路径不是 UTF-8", "Startup path is not UTF-8")))?;
     if exe.contains(['\r', '\n']) {
-        return Err(io::Error::other("非法启动路径"));
+        return Err(io::Error::other(tr("非法启动路径", "Invalid startup path")));
     }
     let contents = entry(exe);
     if std::fs::read_to_string(path).ok().as_ref() != Some(&contents) {

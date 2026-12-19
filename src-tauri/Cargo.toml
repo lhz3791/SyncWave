@@ -65,6 +65,7 @@ arboard = "3"
 clipboard-win = "5"
 winreg = "0.56"
 windows-sys = { version = "0.59", features = [
+  "Win32_Globalization",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
   "Win32_System_LibraryLoader",
@@ -83,7 +84,7 @@ windows-sys = { version = "0.59", features = [
 arboard = "3"
 objc2 = "0.6"
 dispatch2 = "0.3"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSData", "NSGeometry", "NSRange", "NSURL", "NSUserNotification", "NSNotification", "NSObject"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSLocale", "NSData", "NSGeometry", "NSRange", "NSURL", "NSUserNotification", "NSNotification", "NSObject"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std", "objc2-core-foundation", "NSApplication", "NSAlert", "NSBox", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSSwitch", "NSEvent", "NSFont", "NSImage", "NSImageView",
   "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScrollView", "NSClipView", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSTextField", "NSView", "NSWindow", "NSGraphics",

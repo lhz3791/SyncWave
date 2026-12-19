@@ -3,6 +3,7 @@ use crate::config::Settings;
 use crate::discovery::DiscoveredDevice;
 use crate::error::{AppError, AppResult};
 use crate::history::HistoryPayload;
+use crate::i18n::tr;
 use crate::native::{Event, Page};
 use crate::peers::{now_ms, PairedPeer};
 use crate::state::Core;
@@ -22,10 +23,10 @@ impl Setting {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Sync => "自动同步",
-            Self::Notify => "系统通知",
-            Self::Autostart => "开机启动",
-            Self::Tailscale => "Tailscale 发现",
+            Self::Sync => tr("自动同步", "Auto sync"),
+            Self::Notify => tr("系统通知", "Notifications"),
+            Self::Autostart => tr("开机启动", "Start at login"),
+            Self::Tailscale => tr("Tailscale 发现", "Tailscale discovery"),
         }
     }
 
@@ -49,6 +50,7 @@ impl Setting {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
+    SwitchLanguage,
     Rename(String),
     ReceiveLimit(String),
     Toggle(Setting, bool),
@@ -148,7 +150,7 @@ fn history(core: &Core) -> Vec<Row> {
             let source = if it.direction == "in" {
                 line(&it.origin_device_name)
             } else {
-                "本机".into()
+                tr("本机", "Local").into()
             };
             let mut row = Row {
                 kind: RowKind::from_payload(&it.payload),
@@ -160,24 +162,29 @@ fn history(core: &Core) -> Vec<Row> {
             };
             if it.is_pending() {
                 if let Some(pct) = core.progress_of(id) {
-                    row.detail = format!("下载中 {pct}% · {}", row.detail);
+                    row.detail =
+                        tr_format!("下载中 {pct}% · {}", "Downloading {pct}% · {}", row.detail);
                 } else {
-                    row.buttons.push(("下载并复制", Action::Paste(id.clone())));
+                    row.buttons
+                        .push((tr("下载并复制", "Get & copy"), Action::Paste(id.clone())));
                 }
             } else {
-                row.buttons.push(("复制", Action::Paste(id.clone())));
-                row.buttons.push(("同步", Action::Resend(id.clone())));
+                row.buttons
+                    .push((tr("复制", "Copy"), Action::Paste(id.clone())));
+                row.buttons
+                    .push((tr("同步", "Sync"), Action::Resend(id.clone())));
                 match &it.payload {
                     HistoryPayload::Image { thumb, .. } if !thumb.is_empty() => {
                         row.thumb = Some(core.history.blob_path(thumb));
                     }
-                    HistoryPayload::Files { .. } => {
-                        row.buttons.push(("目录", Action::Folder(id.clone())))
-                    }
+                    HistoryPayload::Files { .. } => row
+                        .buttons
+                        .push((tr("目录", "Folder"), Action::Folder(id.clone()))),
                     _ => {}
                 }
             }
-            row.buttons.push(("删除", Action::Delete(id.clone())));
+            row.buttons
+                .push((tr("删除", "Delete"), Action::Delete(id.clone())));
             row
         })
         .collect()
@@ -187,17 +194,27 @@ fn prompt(id: &str, name: &str, pin: &str, incoming: bool) -> Row {
     Row {
         kind: RowKind::Device,
         id: id.into(),
-        title: format!("核对 PIN  {pin}  ·  {}", line(name)),
+        title: tr_format!(
+            "核对 PIN  {pin}  ·  {}",
+            "Check PIN  {pin}  ·  {}",
+            line(name)
+        ),
         detail: if incoming {
-            "收到配对请求 · 两端数字一致才确认"
+            tr(
+                "收到配对请求 · 两端数字一致才确认",
+                "Pairing request · Confirm only if both PINs match",
+            )
         } else {
-            "发起配对 · 两端数字一致才确认"
+            tr(
+                "发起配对 · 两端数字一致才确认",
+                "Pairing · Confirm only if both PINs match",
+            )
         }
         .into(),
         thumb: None,
         buttons: vec![
-            ("确认", Action::Respond(id.into(), true)),
-            ("拒绝", Action::Respond(id.into(), false)),
+            (tr("确认", "Confirm"), Action::Respond(id.into(), true)),
+            (tr("拒绝", "Decline"), Action::Respond(id.into(), false)),
         ],
     }
 }
@@ -230,16 +247,16 @@ fn device_rows(
     let mut list = vec![];
     let mut add = |id: &str, name: &str, platform: &str, paired: bool, connected: bool| {
         let status = if !paired {
-            "可配对"
+            tr("可配对", "Available")
         } else if connected {
-            "已连接"
+            tr("已连接", "Connected")
         } else {
-            "离线"
+            tr("离线", "Offline")
         };
         let button = if paired {
-            ("解除配对", Action::Unpair(id.into()))
+            (tr("解除配对", "Unpair"), Action::Unpair(id.into()))
         } else {
-            ("配对", Action::Pair(id.into()))
+            (tr("配对", "Pair"), Action::Pair(id.into()))
         };
         let short: String = id.chars().take(8).collect();
         let platform = match platform {
@@ -298,21 +315,40 @@ pub(crate) fn perform(core: &Arc<Core>, page: Page, action: Action) {
 async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
     use Action::*;
     match action {
+        SwitchLanguage => {
+            use crate::config::Language;
+            let language = if crate::i18n::english() {
+                Language::Zh
+            } else {
+                Language::En
+            };
+            core.config.update(|s| s.language = language)?;
+            core.emit(Event::LanguageChanged);
+            Ok("")
+        }
         Rename(name) => {
             let name = name.trim();
             if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
-                return Err(AppError::Config("设备名需为 1 到 32 个可见字符".into()));
+                return Err(AppError::Config(
+                    tr(
+                        "设备名需为 1 到 32 个可见字符",
+                        "Enter a name with 1–32 visible characters.",
+                    )
+                    .into(),
+                ));
             }
             if core.device_name() != name {
                 let s = core.config.update(|s| s.device_name = name.to_owned())?;
                 core.restart_monitor(name, s.poll_interval_ms);
                 crate::core::readvertise(&core)?;
             }
-            Ok("设备名已保存")
+            Ok(tr("设备名已保存", "Device name saved"))
         }
         Toggle(key, enabled) => {
             if !key.available() {
-                return Err(AppError::Config("此选项当前不可用".into()));
+                return Err(AppError::Config(
+                    tr("此选项当前不可用", "This option is unavailable.").into(),
+                ));
             }
             if key == Setting::Autostart {
                 crate::native::autostart::set(enabled)?;
@@ -329,7 +365,7 @@ async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
             if key == Setting::Tailscale && enabled {
                 core.request_discovery();
             }
-            Ok("设置已保存")
+            Ok(tr("设置已保存", "Settings saved"))
         }
         ReceiveLimit(value) => {
             let gb = value
@@ -337,34 +373,50 @@ async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
                 .parse::<u32>()
                 .ok()
                 .filter(|n| *n > 0)
-                .ok_or_else(|| AppError::Config("接收目录上限请输入正整数（GB）".into()))?;
+                .ok_or_else(|| {
+                    AppError::Config(
+                        tr(
+                            "接收目录上限请输入正整数（GB）",
+                            "Enter a positive whole number in GB.",
+                        )
+                        .into(),
+                    )
+                })?;
             core.config.update(|s| s.receive_limit_gb = gb)?;
-            Ok("接收目录上限已保存，已有文件不会被删除")
+            Ok(tr(
+                "接收目录上限已保存，已有文件不会被删除",
+                "Limit saved. Existing files are safe.",
+            ))
         }
         ReceiveDir => {
             let path = core.config.get().receive_dir;
             std::fs::create_dir_all(&path)?;
             open::that_detached(path)?;
-            Ok("已打开接收目录")
+            Ok(tr("已打开接收目录", "Download folder opened"))
         }
         Discover => {
             core.request_discovery();
-            Ok("正在查找设备…")
+            Ok(tr("正在查找设备…", "Looking for devices…"))
         }
         Pair(id) => {
             crate::pairing::start_pairing_outgoing(core, &id).await?;
-            Ok("配对流程结束")
+            Ok(tr("配对流程结束", "Pairing finished"))
         }
         Respond(id, accept) => {
             if !core.pairing.respond_incoming(&id, accept)
                 && !core.pairing.respond_outgoing(&id, accept)
             {
-                return Err(AppError::Other("配对请求已失效".into()));
+                return Err(AppError::Other(
+                    tr("配对请求已失效", "Pairing request expired").into(),
+                ));
             }
             Ok(if accept {
-                "已确认，等待对方"
+                tr(
+                    "已确认，等待对方",
+                    "Confirmed. Waiting for the other device…",
+                )
             } else {
-                "已拒绝"
+                tr("已拒绝", "Declined")
             })
         }
         Unpair(id) => {
@@ -372,21 +424,21 @@ async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
             if let Some(conn) = core.conn.get(&id) {
                 conn.kill();
             }
-            Ok("已解除配对")
+            Ok(tr("已解除配对", "Device unpaired"))
         }
         Paste(id) => {
             let item = core.history.get(&id).ok_or(AppError::Cancelled)?;
             if item.is_pending() {
                 crate::core::pull_pending(core, &id).await?;
-                Ok("已请求下载")
+                Ok(tr("已请求下载", "Download requested"))
             } else {
                 crate::core::copy_history_item(&core, &id)?;
-                Ok("已复制")
+                Ok(tr("已复制", "Copied"))
             }
         }
         Resend(id) => {
             crate::core::resend_history_item(core, &id).await?;
-            Ok("已同步到在线设备")
+            Ok(tr("已同步到在线设备", "Synced to online devices"))
         }
         Folder(id) => {
             let item = core.history.get(&id).ok_or(AppError::Cancelled)?;
@@ -405,9 +457,9 @@ async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
                         .find_map(|f| Some(PathBuf::from(f.path.as_ref()?).parent()?.to_owned()))
                 })
                 .filter(|p| p.is_dir())
-                .ok_or_else(|| AppError::Other("目录不存在".into()))?;
+                .ok_or_else(|| AppError::Other(tr("目录不存在", "Folder not found").into()))?;
             open::that_detached(path)?;
-            Ok("已打开文件夹")
+            Ok(tr("已打开文件夹", "Folder opened"))
         }
         Delete(id) => {
             let removed = core.history.remove(&id).ok_or(AppError::Cancelled)?;
@@ -417,7 +469,7 @@ async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
                 }
             }
             core.clear_progress(&id);
-            Ok("已删除记录")
+            Ok(tr("已删除记录", "Entry deleted"))
         }
     }
 }

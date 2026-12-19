@@ -1,4 +1,5 @@
 // 核心装配与高层流程（自由函数风格，统一以 Arc<Core> 为参数）
+use crate::i18n::tr;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -58,7 +59,7 @@ pub fn readvertise(core: &Arc<Core>) -> AppResult<()> {
     .enable_addr_auto();
     daemon
         .register(service)
-        .map_err(|e| AppError::Mdns(format!("mDNS 重新注册失败: {e}")))?;
+        .map_err(|e| AppError::Mdns(tr_format!("mDNS 重新注册失败: {e}", "mDNS registration failed: {e}")))?;
     Ok(())
 }
 
@@ -665,7 +666,7 @@ pub async fn handle_announce_image(
         transfer_id,
         device_id: conn.device_id.clone(),
         history_id: history_id.clone(),
-        label: format!("图片 {width}×{height}"),
+        label: tr_format!("图片 {width}×{height}", "Image {width}×{height}"),
         kind: IncomingKind::Image {
             width,
             height,
@@ -737,9 +738,9 @@ pub async fn handle_announce_offer(
     core.emit_history();
     if core.config.get().notify_on_text {
         core.notify(
-            "收到文件（待拉取）",
-            &format!(
-                "来自「{origin}」：{label} · 共 {}，在剪贴板里点「下载并复制」",
+            tr("收到文件（待拉取）", "Files available"),
+            &tr_format!(
+                "来自「{origin}」：{label} · 共 {}，在历史里点「下载并复制」", "From {origin}: {label} · {}. Choose Get & copy in History.",
                 human_size(total_size)
             ),
         );
@@ -750,14 +751,14 @@ pub async fn handle_announce_offer(
 pub async fn pull_pending(core: Arc<Core>, history_id: &str) -> AppResult<()> {
     let item = core
         .incoming_by_history(history_id)
-        .ok_or_else(|| AppError::Other("该条目无需下载".into()))?;
+        .ok_or_else(|| AppError::Other(tr("该条目无需下载", "No download needed").into()))?;
     if !core.is_sync_enabled() {
-        return Err(AppError::Other("自动同步已关闭".into()));
+        return Err(AppError::Other(tr("自动同步已关闭", "Auto sync is off").into()));
     }
     let reservation = if let IncomingKind::Files { files, total } = &item.kind {
         let actual = files.iter().try_fold(0u64, |sum, f| sum.checked_add(f.size));
         if actual != Some(*total) || files.iter().any(|f| f.is_dir && f.size != 0) {
-            return Err(AppError::Protocol("文件清单与宣告大小不一致".into()));
+            return Err(AppError::Protocol(tr("文件清单与宣告大小不一致", "File list and advertised size do not match").into()));
         }
         let cfg = core.config.get();
         Some(core.receive_quota.reserve(
@@ -767,15 +768,15 @@ pub async fn pull_pending(core: Arc<Core>, history_id: &str) -> AppResult<()> {
         None
     };
     if !core.try_mark_pulling(&item.transfer_id) {
-        return Err(AppError::Other("正在下载中".into()));
+        return Err(AppError::Other(tr("正在下载中", "Download already in progress").into()));
     }
     let Some(conn) = core.conn.get(&item.device_id) else {
         core.clear_pulling(&item.transfer_id);
-        return Err(AppError::Other("对方设备不在线，无法下载".into()));
+        return Err(AppError::Other(tr("对方设备不在线，无法下载", "Cannot download while the other device is offline").into()));
     };
     let Some(tid) = crate::net::protocol::parse_transfer_id_hex(&item.transfer_id) else {
         core.clear_pulling(&item.transfer_id);
-        return Err(AppError::Protocol("非法 transfer_id".into()));
+        return Err(AppError::Protocol(tr("非法 transfer_id", "Invalid transfer ID").into()));
     };
 
     let (is_image, image_w, image_h, files, total) = match &item.kind {
@@ -814,7 +815,7 @@ pub async fn pull_pending(core: Arc<Core>, history_id: &str) -> AppResult<()> {
     {
         conn.ctx.unregister(&item.transfer_id);
         core.clear_pulling(&item.transfer_id);
-        return Err(AppError::Other("连接不可用".into()));
+        return Err(AppError::Other(tr("连接不可用", "Connection unavailable").into()));
     }
     log::info!("已请求 {} 传输「{}」", item.device_id, item.label);
     Ok(())
@@ -913,8 +914,8 @@ pub async fn handle_inbound_text(
     core.emit_history();
     if core.config.get().notify_on_text {
         core.notify(
-            "收到文本",
-            &format!("来自「{}」，可直接粘贴", head.origin_name),
+            tr("收到文本", "Text received"),
+            &tr_format!("来自「{}」，可直接粘贴", "From {}. Ready to paste.", head.origin_name),
         );
     }
 }
@@ -967,8 +968,8 @@ pub async fn apply_remote_image(
     core.emit_history();
     if core.config.get().notify_on_text {
         core.notify(
-            "收到图片",
-            &format!("来自「{}」，已在剪贴板，可直接粘贴", head.origin_name),
+            tr("收到图片", "Image received"),
+            &tr_format!("来自「{}」，已在剪贴板，可直接粘贴", "From {}. Ready to paste.", head.origin_name),
         );
     }
     Ok(())
@@ -1022,8 +1023,8 @@ pub async fn apply_remote_files(
         .collect();
     if core.config.get().notify_on_text {
         core.notify(
-            "已收到文件",
-            &format!("来自 {}：{}", head.origin_name, dir.display()),
+            tr("已收到文件", "Files received"),
+            &tr_format!("来自 {}：{}", "From {}: {}", head.origin_name, dir.display()),
         );
     }
     if !stale {
@@ -1067,11 +1068,11 @@ pub async fn resend_history_item(core: Arc<Core>, id: &str) -> AppResult<()> {
             ..
         } => {
             if *pending {
-                return Err(AppError::Other("该条目还没下载到本机".into()));
+                return Err(AppError::Other(tr("该条目还没下载到本机", "Download this item first").into()));
             }
             let path = core.history.blob_path(blob);
             if !path.exists() {
-                return Err(AppError::Other("图片文件已不存在".into()));
+                return Err(AppError::Other(tr("图片文件已不存在", "The image is no longer available").into()));
             }
             announce_image(&core, head, path, *width, *height).await;
             Ok(())
@@ -1082,7 +1083,7 @@ pub async fn resend_history_item(core: Arc<Core>, id: &str) -> AppResult<()> {
             pending,
         } => {
             if *pending {
-                return Err(AppError::Other("该条目还没下载到本机".into()));
+                return Err(AppError::Other(tr("该条目还没下载到本机", "Download this item first").into()));
             }
             let paths: Vec<PathBuf> = files
                 .iter()
@@ -1094,7 +1095,7 @@ pub async fn resend_history_item(core: Arc<Core>, id: &str) -> AppResult<()> {
                 })
                 .collect();
             if paths.is_empty() {
-                return Err(AppError::Other("找不到文件路径".into()));
+                return Err(AppError::Other(tr("找不到文件路径", "File path not found").into()));
             }
             let label = files
                 .first()
@@ -1113,7 +1114,7 @@ pub fn copy_history_item(core: &Arc<Core>, id: &str) -> AppResult<()> {
         .get(id)
         .ok_or(crate::error::AppError::Cancelled)?;
     if item.is_pending() {
-        return Err(AppError::Other("该条目还没下载到本机".into()));
+        return Err(AppError::Other(tr("该条目还没下载到本机", "Download this item first").into()));
     }
     match &item.payload {
         HistoryPayload::Text { .. } => {
@@ -1141,7 +1142,7 @@ pub fn copy_history_item(core: &Arc<Core>, id: &str) -> AppResult<()> {
                 })
                 .collect();
             if paths.is_empty() {
-                return Err(crate::error::AppError::Other("找不到文件路径".into()));
+                return Err(crate::error::AppError::Other(tr("找不到文件路径", "File path not found").into()));
             }
             core.clipboard_apply_files(paths);
             Ok(())

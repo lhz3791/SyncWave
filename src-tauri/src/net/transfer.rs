@@ -1,4 +1,5 @@
 // 分块传输：拉取应答端（chunks→TransferEnd→TransferAck）与接收端任务
+use crate::i18n::tr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -228,10 +229,10 @@ pub async fn send_image_data(
     width: u32,
     height: u32,
 ) -> Result<(), String> {
-    let label = format!("图片 {width}×{height}");
+    let label = tr_format!("图片 {width}×{height}", "Image {width}×{height}");
     let size = std::fs::metadata(&path)
         .map(|m| m.len())
-        .map_err(|e| format!("读取图片元数据失败: {e}"))?;
+        .map_err(|e| tr_format!("读取图片元数据失败: {e}", "Cannot read image metadata: {e}"))?;
     let rel = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -273,7 +274,7 @@ pub async fn send_batch_data(
             &conn,
             transfer_id,
             &label,
-            "文件清单已变化（有文件被增删或改名），请重新复制".into(),
+            tr("文件清单已变化（有文件被增删或改名），请重新复制", "The file list has changed. Copy the files again.").into(),
         );
     }
     let total: u64 = entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
@@ -295,11 +296,11 @@ async fn stream_entries(
     total_bytes: u64,
 ) -> Result<(), String> {
     let Some(tid) = crate::net::protocol::parse_transfer_id_hex(transfer_id) else {
-        return Err("非法传输 id".into());
+        return Err(tr("非法传输 id", "Invalid transfer ID").into());
     };
     let tid_hex = transfer_id.to_string();
 
-    core.history_status(format!("正在发送 {label}"));
+    core.history_status(tr_format!("正在发送 {label}", "Sending {label}"));
 
     let mut hasher = Sha256::new();
     let mut sent: u64 = 0;
@@ -318,7 +319,7 @@ async fn stream_entries(
                     &conn,
                     &tid_hex,
                     label,
-                    format!("打开文件失败: {e}（源文件可能已被移动或删除）"),
+                    tr_format!("打开文件失败: {e}（源文件可能已被移动或删除）", "Cannot open file: {e}. It may have been moved or deleted."),
                 )
             }
         };
@@ -330,8 +331,8 @@ async fn stream_entries(
                     &conn,
                     &tid_hex,
                     label,
-                    format!(
-                        "文件大小已变化（{}：宣告 {} 字节，实际 {} 字节）",
+                    tr_format!(
+                        "文件大小已变化（{}：宣告 {} 字节，实际 {} 字节）", "File size changed ({}: expected {} bytes, found {} bytes)",
                         entry.rel,
                         entry.size,
                         m.len()
@@ -344,7 +345,7 @@ async fn stream_entries(
             let n = match file.read(&mut buf).await {
                 Ok(n) => n,
                 Err(e) => {
-                    return finish_err(&core, &conn, &tid_hex, label, format!("读取失败: {e}"))
+                    return finish_err(&core, &conn, &tid_hex, label, tr_format!("读取失败: {e}", "Read failed: {e}"))
                 }
             };
             if n == 0 {
@@ -352,7 +353,7 @@ async fn stream_entries(
             }
             hasher.update(&buf[..n]);
             if !conn.send_binary(tid, seq, buf[..n].to_vec()).await {
-                return finish_err(&core, &conn, &tid_hex, label, "连接中断".into());
+                return finish_err(&core, &conn, &tid_hex, label, tr("连接中断", "Connection lost").into());
             }
             seq += 1;
             sent += n as u64;
@@ -362,7 +363,7 @@ async fn stream_entries(
                 100
             };
             if throttle.should_emit(pct, false) {
-                core.history_status(format!("发送中 {pct}% · {label}"));
+                core.history_status(tr_format!("发送中 {pct}% · {label}", "Sending {pct}% · {label}"));
             }
         }
     }
@@ -378,15 +379,15 @@ async fn stream_entries(
     match tokio::time::timeout(Duration::from_secs(120), ack_rx).await {
         Ok(Ok(Ok(()))) => {}
         Ok(Ok(Err(e))) => {
-            return finish_err(&core, &conn, &tid_hex, label, format!("对端校验失败: {e}"))
+            return finish_err(&core, &conn, &tid_hex, label, tr_format!("对端校验失败: {e}", "Verification failed on the other device: {e}"))
         }
         _ => {
             conn.drop_waiter(&tid_hex);
-            return finish_err(&core, &conn, &tid_hex, label, "等待对端确认超时".into());
+            return finish_err(&core, &conn, &tid_hex, label, tr("等待对端确认超时", "Timed out waiting for confirmation").into());
         }
     }
 
-    core.history_status(format!("发送完成 · {label}"));
+    core.history_status(tr_format!("发送完成 · {label}", "Sent · {label}"));
     Ok(())
 }
 
@@ -398,7 +399,7 @@ fn finish_err(
     label: &str,
     err: String,
 ) -> Result<(), String> {
-    core.history_status(format!("发送失败 · {label}：{err}"));
+    core.history_status(tr_format!("发送失败 · {label}：{err}", "Send failed · {label}: {err}"));
     conn.drop_waiter(tid_hex);
     let conn2 = conn.clone();
     let transfer_id = tid_hex.to_string();
@@ -478,13 +479,13 @@ fn spawn_recv(
             core.clear_pulling(&meta.tid_hex);
         }
         core.history_status(match err_msg {
-            Some(e) => format!("接收失败：{e}"),
-            None => format!("接收完成 · {}", meta.label),
+            Some(e) => tr_format!("接收失败：{e}", "Download failed: {e}"),
+            None => tr_format!("接收完成 · {}", "Downloaded · {}", meta.label),
         });
         if let Some(e) = err {
             log::warn!("接收失败({}): {e}", meta.label);
             if core.config.get().notify_on_text {
-                core.notify("接收失败", &format!("{}：{e}", meta.label));
+                core.notify(tr("接收失败", "Download failed"), &format!("{}：{e}", meta.label));
             }
         }
     });
@@ -497,7 +498,7 @@ async fn next_frame(rx: &mut mpsc::Receiver<XferFrame>) -> AppResult<Option<Xfer
     match tokio::time::timeout(IDLE_TIMEOUT, rx.recv()).await {
         Ok(Some(f)) => Ok(Some(f)),
         Ok(None) => Ok(None),
-        Err(_) => Err(crate::error::AppError::net("等待数据超时")),
+        Err(_) => Err(crate::error::AppError::net(tr("等待数据超时", "Timed out waiting for data"))),
     }
 }
 
@@ -513,7 +514,7 @@ async fn recv_image_bytes(
         match frame {
             XferFrame::Chunk(data) => {
                 if (buf.len() + data.len()) as u64 > meta.total.min(MAX_IMAGE_BYTES) {
-                    return Err(crate::error::AppError::protocol("图片超出宣告大小或接收上限"));
+                    return Err(crate::error::AppError::protocol(tr("图片超出宣告大小或接收上限", "Image exceeds the declared size or download limit")));
                 }
                 hasher.update(&data);
                 buf.extend_from_slice(&data);
@@ -533,7 +534,7 @@ async fn recv_image_bytes(
                     hasher.clone().finalize()
                 });
                 if buf.len() as u64 != meta.total || got != sha {
-                    return Err(crate::error::AppError::protocol("图片校验失败"));
+                    return Err(crate::error::AppError::protocol(tr("图片校验失败", "Image verification failed")));
                 }
                 crate::core::apply_remote_image(
                     core,
@@ -551,7 +552,7 @@ async fn recv_image_bytes(
             }
         }
     }
-    Err(crate::error::AppError::net("连接中断"))
+    Err(crate::error::AppError::net(tr("连接中断", "Connection lost")))
 }
 
 async fn recv_files(
@@ -560,7 +561,7 @@ async fn recv_files(
     rx: &mut mpsc::Receiver<XferFrame>,
 ) -> AppResult<()> {
     let receive_root = &meta.reservation.as_ref()
-        .ok_or_else(|| crate::error::AppError::Other("未预留接收目录空间".into()))?.root;
+        .ok_or_else(|| crate::error::AppError::Other(tr("未预留接收目录空间", "No space reserved for this download").into()))?.root;
 
     // 单文件（且不在子目录里）直接落在接收目录，避免「文件名.后缀/文件名.后缀」套娃；
     // 多文件/目录批次仍然打包进一个以批次名命名的目录
@@ -592,7 +593,7 @@ async fn recv_files(
     // 否则写回剪贴板的路径会指向不存在的文件。
     for f in files.iter() {
         let target = inbound_target(&dir, &f.path)
-            .ok_or_else(|| crate::error::AppError::protocol("空文件路径"))?;
+            .ok_or_else(|| crate::error::AppError::protocol(tr("空文件路径", "Empty file path")))?;
         if f.is_dir {
             tokio::fs::create_dir_all(&target).await?;
         } else if f.size == 0 {
@@ -609,7 +610,7 @@ async fn recv_files(
         -> AppResult<()> {
         if writers[idx].is_none() && !files[idx].is_dir {
             let target = inbound_target(dir, &files[idx].path)
-                .ok_or_else(|| crate::error::AppError::protocol("空文件路径"))?;
+                .ok_or_else(|| crate::error::AppError::protocol(tr("空文件路径", "Empty file path")))?;
             if let Some(parent) = target.parent() {
                 tokio::fs::create_dir_all(parent).await?;
             }
@@ -637,7 +638,7 @@ async fn recv_files(
                         cursor_pos = 0;
                     }
                     if cursor_file >= files.len() {
-                        return Err(crate::error::AppError::protocol("数据超出批次大小"));
+                        return Err(crate::error::AppError::protocol(tr("数据超出批次大小", "Data exceeds the declared batch size")));
                     }
                     ensure_open(&mut writers, cursor_file, &dir).await?;
                     let remain = files[cursor_file].size - cursor_pos;
@@ -672,7 +673,7 @@ async fn recv_files(
                 if received != meta.total || got != sha {
                     // 清理残局
                     cleanup_partial(&dir, &files, flat).await;
-                    return Err(crate::error::AppError::protocol("文件校验失败"));
+                    return Err(crate::error::AppError::protocol(tr("文件校验失败", "File verification failed")));
                 }
                 // 刷盘
                 for w in writers.iter_mut().flatten() {
@@ -696,7 +697,7 @@ async fn recv_files(
         }
     }
     cleanup_partial(&dir, &files, flat).await;
-    Err(crate::error::AppError::net("连接中断"))
+    Err(crate::error::AppError::net(tr("连接中断", "Connection lost")))
 }
 
 /// 供 core 调用：把入站任务注册到该会话的路由表并启动接收

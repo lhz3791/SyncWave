@@ -1,5 +1,6 @@
 //! Win32 标准控件和 Shell_NotifyIcon。原生句柄仅在消息线程使用。
 use super::{Discovery, Event, Page};
+use crate::i18n::tr;
 use crate::{
     commands::{self, Action, Row, Setting},
     state::Core,
@@ -38,6 +39,7 @@ const DISCOVER: usize = 13;
 const LIMIT: usize = 14;
 const SAVE_LIMIT: usize = 15;
 const CHECK_UPDATE: usize = 16;
+const LANGUAGE: usize = 17;
 const OPTIONS: usize = 20;
 const LIST: usize = 30;
 const STATUS: usize = 31;
@@ -85,17 +87,18 @@ unsafe fn add_tray(hwnd: HWND, icon: HICON) -> bool {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = TRAY;
     data.hIcon = icon;
-    copy_text(&mut data.szTip, "SyncWave 同频");
+    copy_text(&mut data.szTip, tr("SyncWave 同频", "SyncWave"));
     Shell_NotifyIconW(NIM_ADD, &data) != 0
 }
 
 unsafe fn menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, 1, w!("剪贴板"));
-    AppendMenuW(menu, MF_STRING, 2, w!("设置"));
-    AppendMenuW(menu, MF_STRING, 3, w!("检查更新"));
-    AppendMenuW(menu, MF_SEPARATOR, 0, null());
-    AppendMenuW(menu, MF_STRING, 4, w!("退出"));
+    for (i, title) in super::tray_labels().into_iter().enumerate() {
+        if i == 2 {
+            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        }
+        AppendMenuW(menu, MF_STRING, i + 1, wide(title).as_ptr());
+    }
     let mut p = zeroed();
     GetCursorPos(&mut p);
     SetForegroundWindow(hwnd);
@@ -110,12 +113,8 @@ unsafe fn menu(hwnd: HWND) {
     );
     DestroyMenu(menu);
     PostMessageW(hwnd, WM_NULL, 0, 0);
-    match choice {
-        1 => post(Event::Open(Page::History)),
-        2 => post(Event::Open(Page::Settings)),
-        3 => post(Event::CheckUpdate),
-        4 => post(Event::Quit),
-        _ => {}
+    if let Some(event) = super::tray_event(choice) {
+        post(event);
     }
 }
 
@@ -222,6 +221,18 @@ pub(crate) fn run(
                             copy_text(&mut data.szInfoTitle, &title);
                             copy_text(&mut data.szInfo, &text);
                             Shell_NotifyIconW(NIM_MODIFY, &data);
+                        }
+                        Event::LanguageChanged => {
+                            crate::i18n::apply(core.config.get().language);
+                            let mut data = tray_data(host);
+                            data.uFlags = NIF_TIP;
+                            copy_text(&mut data.szTip, tr("SyncWave 同频", "SyncWave"));
+                            Shell_NotifyIconW(NIM_MODIFY, &data);
+                            for page in [Page::History, Page::Settings] {
+                                if panels[page as usize].take().is_some() {
+                                    post(Event::Open(page));
+                                }
+                            }
                         }
                         Event::CheckUpdate => crate::update::check(&core),
                         Event::UpdatePrompt(p) => {
@@ -397,7 +408,7 @@ impl Panel {
                 GetClassLongPtrW(hwnd, GCLP_HICON) as _,
                 0,
             );
-            heading(68, 22, "设备名称");
+            heading(68, 22, tr("设备名称", "Device name"));
             let name = child(
                 NAME,
                 w!("EDIT"),
@@ -410,13 +421,22 @@ impl Panel {
             );
             SendMessageW(name, EM_SETLIMITTEXT, 64, 0);
             SendMessageW(name, EM_SETMARGINS, EC_LEFTMARGIN as _, px(6) as _);
-            child(SAVE, w!("BUTTON"), "保存", WS_TABSTOP, 398, 20, 102, 32);
+            child(
+                SAVE,
+                w!("BUTTON"),
+                tr("保存", "Save"),
+                WS_TABSTOP,
+                398,
+                20,
+                102,
+                32,
+            );
             child(0, w!("STATIC"), "", SS_ETCHEDHORZ, 20, 68, 480, 2);
-            heading(20, 83, "设备与配对");
+            heading(20, 83, tr("设备与配对", "Devices & pairing"));
             child(
                 DISCOVER,
                 w!("BUTTON"),
-                "查找设备",
+                tr("查找设备", "Find devices"),
                 WS_TABSTOP,
                 398,
                 81,
@@ -446,7 +466,7 @@ impl Panel {
                     31,
                 );
             }
-            heading(20, 262, "同步与偏好");
+            heading(20, 262, tr("同步与偏好", "Sync & preferences"));
             for (i, key) in Setting::ALL.into_iter().enumerate() {
                 let c = child(
                     OPTIONS + i,
@@ -461,7 +481,7 @@ impl Panel {
                 EnableWindow(c, key.available() as i32);
             }
             child(0, w!("STATIC"), "", SS_ETCHEDHORZ, 20, 372, 480, 2);
-            heading(20, 386, "文件接收");
+            heading(20, 386, tr("文件接收", "Downloads"));
             child(
                 0,
                 w!("STATIC"),
@@ -475,14 +495,23 @@ impl Panel {
             child(
                 FOLDER,
                 w!("BUTTON"),
-                "打开目录",
+                tr("打开目录", "Open folder"),
                 WS_TABSTOP,
                 398,
                 421,
                 102,
                 32,
             );
-            child(0, w!("STATIC"), "容量上限", label, 24, 466, 140, 28);
+            child(
+                0,
+                w!("STATIC"),
+                tr("容量上限", "Storage limit"),
+                label,
+                24,
+                466,
+                140,
+                28,
+            );
             let limit = child(
                 LIMIT,
                 w!("EDIT"),
@@ -499,7 +528,7 @@ impl Panel {
             child(
                 SAVE_LIMIT,
                 w!("BUTTON"),
-                "保存上限",
+                tr("保存上限", "Save limit"),
                 WS_TABSTOP,
                 398,
                 464,
@@ -509,21 +538,34 @@ impl Panel {
             child(
                 STATUS,
                 w!("STATIC"),
-                "达到上限后暂停下载，不删除已有文件",
+                tr(
+                    "达到上限后暂停下载，不删除已有文件",
+                    "At the limit, downloads stop. Files stay.",
+                ),
                 label,
                 24,
                 508,
-                358,
+                236,
                 24,
+            );
+            child(
+                LANGUAGE,
+                w!("BUTTON"),
+                super::language_button(),
+                WS_TABSTOP,
+                266,
+                505,
+                96,
+                30,
             );
             child(
                 CHECK_UPDATE,
                 w!("BUTTON"),
-                "检查更新",
+                tr("检查更新", "Check for updates"),
                 WS_TABSTOP,
-                398,
+                368,
                 505,
-                102,
+                132,
                 30,
             );
             return Ok(panel);
@@ -614,12 +656,16 @@ impl Panel {
                     list,
                     LB_ADDSTRING,
                     0,
-                    w!("  尚未发现设备，请在另一台设备上打开同频") as _,
+                    wide(tr(
+                        "  尚未发现设备，请在另一台设备上打开同频",
+                        "  No devices found. Open SyncWave on another computer.",
+                    ))
+                    .as_ptr() as _,
                 );
             }
             EnableWindow(list, (!rows.is_empty()) as i32);
         } else if rows.is_empty() {
-            self.status("暂无记录");
+            self.status(tr("暂无记录", "No history yet"));
         } else if self.rows.is_empty() {
             self.status("");
         }
@@ -694,6 +740,7 @@ impl Panel {
                 post(Event::CheckUpdate);
                 return;
             }
+            LANGUAGE => Action::SwitchLanguage,
             FOLDER => Action::ReceiveDir,
             DISCOVER => Action::Discover,
             LIST if notification == LBN_SELCHANGE => {

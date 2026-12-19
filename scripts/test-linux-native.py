@@ -31,7 +31,7 @@ def wait_for(app, condition):
         time.sleep(.05)
 
 
-def smoke(exe, home):
+def smoke(exe, home, language):
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     name = dbus.service.BusName('org.kde.StatusNotifierWatcher', bus, do_not_queue=True)
@@ -43,18 +43,23 @@ def smoke(exe, home):
     for key in ('WAYLAND_DISPLAY', 'SYNCWAVE_MULTI_INSTANCE', 'DATASHARE_MULTI_INSTANCE',
                 'SYNCWAVE_E2E_INITIATE', 'SYNCWAVE_E2E_AUTOPAIR'):
         env.pop(key, None)
-    Path(home, 'settings.json').write_text('{"tailscale_discovery":false,"sync_enabled":false}')
+    # Force the opposite system locale to verify that the saved preference wins.
+    env['LANGUAGE'] = 'en' if language == 'zh' else 'zh_CN'
+    Path(home, 'settings.json').write_text(json.dumps({
+        'tailscale_discovery': False, 'sync_enabled': False, 'language': language,
+    }))
     app = subprocess.Popen([exe], env=env)
     try:
         wait_for(app, lambda: watcher.sender)
         item = bus.get_object(watcher.sender, '/StatusNotifierItem')
         props = dbus.Interface(item, 'org.freedesktop.DBus.Properties').GetAll('org.kde.StatusNotifierItem')
-        assert props['Id'] == 'syncwave' and props['Title'] == 'SyncWave 同频'
+        assert props['Id'] == 'syncwave'
+        assert props['Title'] == ('SyncWave 同频' if language == 'zh' else 'SyncWave')
         assert props['IconPixmap'][0][0] == 32
         menu = dbus.Interface(bus.get_object(watcher.sender, props['Menu']), 'com.canonical.dbusmenu')
         layout = menu.GetLayout(0, -1, [])
         labels = [str(x[1]['label']) for x in layout[1][2]]
-        assert labels == ['剪贴板', '设置', '检查更新', '退出']
+        assert labels == (['历史', '设置', '退出'] if language == 'zh' else ['History', 'Settings', 'Quit'])
 
         def click(i):
             menu.Event(i, 'clicked', dbus.Int32(0, variant_level=1), 0)
@@ -72,14 +77,16 @@ def smoke(exe, home):
         wait_for(app, lambda: visible(labels[0]))
         subprocess.run([exe, '--settings'], env=env, timeout=6, check=True)
         wait_for(app, lambda: visible(labels[1]))
-        click(4)
+        click(3)
         assert app.wait(timeout=5) == 0
     finally:
+        watcher.remove_from_connection()
         if app.poll() is None:
             app.kill()
             app.wait()
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory() as tmp:
-        smoke(sys.argv[1], tmp)
+    for language in ('zh', 'en'):
+        with tempfile.TemporaryDirectory() as tmp:
+            smoke(sys.argv[1], tmp, language)

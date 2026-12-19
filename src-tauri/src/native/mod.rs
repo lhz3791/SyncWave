@@ -5,7 +5,7 @@ pub(crate) mod autostart;
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod platform;
 
-use crate::state::Core;
+use crate::{i18n::tr, state::Core};
 use std::sync::Arc;
 
 pub(crate) use platform::run;
@@ -19,13 +19,35 @@ pub(crate) enum Page {
 impl Page {
     fn title(self) -> &'static str {
         match self {
-            Self::History => "剪贴板",
-            Self::Settings => "设置",
+            Self::History => tr("历史", "History"),
+            Self::Settings => tr("设置", "Settings"),
         }
     }
 }
 
+fn tray_labels() -> [&'static str; 3] {
+    [
+        Page::History.title(),
+        Page::Settings.title(),
+        tr("退出", "Quit"),
+    ]
+}
+
+fn tray_event(id: i32) -> Option<Event> {
+    match id {
+        1 => Some(Event::Open(Page::History)),
+        2 => Some(Event::Open(Page::Settings)),
+        3 => Some(Event::Quit),
+        _ => None,
+    }
+}
+
+fn language_button() -> &'static str {
+    tr("English", "简体中文")
+}
+
 pub(crate) enum Event {
+    LanguageChanged,
     Open(Page),
     Changed(Page),
     Status(Page, String),

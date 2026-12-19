@@ -3,6 +3,7 @@
     <property name="Category" type="s" access="read"/>
     <property name="Id" type="s" access="read"/>
     <property name="Title" type="s" access="read"/>
+    <signal name="NewTitle"/>
     <property name="Status" type="s" access="read"/>
     <property name="WindowId" type="u" access="read"/>
     <property name="IconName" type="s" access="read"/>
@@ -19,6 +20,7 @@
     <property name="TextDirection" type="s" access="read"/>
     <property name="Status" type="s" access="read"/>
     <property name="IconThemePath" type="as" access="read"/>
+    <signal name="LayoutUpdated"><arg type="u"/><arg type="i"/></signal>
     <method name="GetLayout">
       <arg type="i"/><arg type="i"/><arg type="as"/>
       <arg type="u" direction="out"/><arg type="(ia{sv}av)" direction="out"/>

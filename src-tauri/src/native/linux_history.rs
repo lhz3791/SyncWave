@@ -1,6 +1,7 @@
 //! 历史窗口只对已有的预览做筛选，不读取正文或重新解码缩略图。
 use super::{class, icon, text, Action, Content, Core, Page, Row, DESKTOP};
 use crate::commands::{self, RowKind};
+use crate::i18n::tr;
 use gtk::{
     gdk,
     gdk_pixbuf::Pixbuf,
@@ -81,19 +82,25 @@ impl History {
         class(&head, "clip-head");
         root.add(&head);
         let search = gtk::SearchEntry::new();
-        search.set_placeholder_text(Some("搜索剪贴板摘要或设备"));
-        search.set_tooltip_text(Some("Ctrl+F 搜索，Enter 复制第一条结果（不自动下载）"));
+        search.set_placeholder_text(Some(tr(
+            "搜索历史摘要或设备",
+            "Search history or device names",
+        )));
+        search.set_tooltip_text(Some(tr(
+            "Ctrl+F 搜索，Enter 复制第一条结果（不自动下载）",
+            "Ctrl+F to search. Enter copies a local result without downloading.",
+        )));
         search.set_max_length(180);
         search.connect_changed(|_| refilter());
         head.add(&search);
         let bar = gtk::Box::new(Horizontal, 4);
         let mut tabs = Vec::new();
         for (kind, title) in [
-            (Filter::All, "全部"),
-            (Filter::Text, "文本"),
-            (Filter::Link, "链接"),
-            (Filter::Image, "图片"),
-            (Filter::Files, "文件"),
+            (Filter::All, tr("全部", "All")),
+            (Filter::Text, tr("文本", "Text")),
+            (Filter::Link, tr("链接", "Links")),
+            (Filter::Image, tr("图片", "Images")),
+            (Filter::Files, tr("文件", "Files")),
         ] {
             let tab = match tabs.first() {
                 None => gtk::RadioButton::with_label(title),
@@ -196,14 +203,14 @@ impl History {
             widget.set_visible(show);
             n += usize::from(show);
         }
-        self.count.set_text(&format!("{n} 条记录"));
+        self.count.set_text(&tr_format!("{n} 条记录", "Items: {n}"));
         self.scroll.set_visible(n != 0);
         self.empty.set_visible(n == 0);
         if n == 0 {
             self.hint.set_text(if rows.is_empty() {
-                "复制后，内容会显示在这里"
+                tr("复制后，内容会显示在这里", "Copied items will appear here")
             } else {
-                "没有符合条件的记录"
+                tr("没有符合条件的记录", "No matching items")
             });
         }
     }
@@ -238,7 +245,7 @@ fn more(core: &Arc<Core>, row: &Row) -> gtk::MenuButton {
     let more = gtk::MenuButton::new();
     more.set_valign(Align::Center);
     if let Some(accessible) = more.accessible() {
-        accessible.set_name("更多操作");
+        accessible.set_name(tr("更多操作", "More actions"));
     }
     more.add(&icon("view-more-horizontal-symbolic", 18));
     class(&more, "clip-more");
@@ -254,9 +261,12 @@ fn more(core: &Arc<Core>, row: &Row) -> gtk::MenuButton {
         items.set_margin(5);
         for (_, action) in &actions {
             let (title, symbol) = match action {
-                Action::Resend(_) => ("同步到在线设备", "view-refresh-symbolic"),
-                Action::Folder(_) => ("打开所在目录", "folder-open-symbolic"),
-                Action::Delete(_) => ("删除记录", "edit-delete-symbolic"),
+                Action::Resend(_) => (
+                    tr("同步到在线设备", "Sync to online devices"),
+                    "view-refresh-symbolic",
+                ),
+                Action::Folder(_) => (tr("打开所在目录", "Show in folder"), "folder-open-symbolic"),
+                Action::Delete(_) => (tr("删除记录", "Delete entry"), "edit-delete-symbolic"),
                 _ => continue,
             };
             let item = gtk::Button::new();
@@ -318,9 +328,13 @@ pub(super) fn item(core: &Arc<Core>, row: &Row, scale: i32) -> gtk::Box {
         class(&copy, "clip-copy");
         copy.set_hexpand(true);
         if let Some(accessible) = copy.accessible() {
-            accessible.set_name(&format!("复制：{}", row.title));
+            accessible.set_name(&tr_format!("复制：{}", "Copy: {}", row.title));
         }
-        copy.set_tooltip_text(Some(&format!("点击复制\n{}", row.title)));
+        copy.set_tooltip_text(Some(&tr_format!(
+            "点击复制\n{}",
+            "Click to copy\n{}",
+            row.title
+        )));
         let glyph = icon("edit-copy-symbolic", 16);
         class(&glyph, "clip-glyph");
         body.add(&glyph);

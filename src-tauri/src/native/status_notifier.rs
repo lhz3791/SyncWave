@@ -1,6 +1,7 @@
 //! Linux StatusNotifierItem + 静态 DBusMenu。只使用 GLib 事件循环，
 //! 不需要 AppIndicator 运行库、额外的轮询线程或已经初始化的 GTK 显示连接。
 use super::{post, Event, Page};
+use crate::i18n::tr;
 use gtk::{
     gio,
     glib::{
@@ -17,7 +18,21 @@ const MENU: &str = "com.canonical.dbusmenu";
 const PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/Menu";
 const XML: &str = include_str!("status_notifier.xml");
-const LABELS: [&str; 4] = ["剪贴板", "设置", "检查更新", "退出"];
+use crate::native::tray_labels;
+use std::sync::atomic::{AtomicU32, Ordering};
+static REVISION: AtomicU32 = AtomicU32::new(1);
+
+pub(super) fn language_changed(bus: &gio::DBusConnection) {
+    let revision = REVISION.fetch_add(1, Ordering::Relaxed) + 1;
+    let _ = bus.emit_signal(
+        None,
+        MENU_PATH,
+        MENU,
+        "LayoutUpdated",
+        Some(&(revision, 0i32).to_variant()),
+    );
+    let _ = bus.emit_signal(None, PATH, ITEM, "NewTitle", None);
+}
 type Properties = BTreeMap<String, Variant>;
 
 pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
@@ -51,7 +66,7 @@ pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
         move |_, _, _, _, key| match key {
             "Category" => "ApplicationStatus".to_variant(),
             "Id" => "syncwave".to_variant(),
-            "Title" => "SyncWave 同频".to_variant(),
+            "Title" => tr("SyncWave 同频", "SyncWave").to_variant(),
             "Status" => "Active".to_variant(),
             "WindowId" => 0u32.to_variant(),
             "IconPixmap" => icon.clone(),
@@ -148,7 +163,7 @@ fn properties(id: i32) -> Option<Properties> {
             "submenu".to_variant(),
         )]));
     }
-    let label = LABELS.get(usize::try_from(id).ok()?.checked_sub(1)?)?;
+    let label = *tray_labels().get(usize::try_from(id).ok()?.checked_sub(1)?)?;
     Some(Properties::from([
         ("label".into(), label.to_variant()),
         ("enabled".into(), true.to_variant()),
@@ -157,12 +172,8 @@ fn properties(id: i32) -> Option<Properties> {
 }
 
 fn event(id: i32, kind: &str) -> bool {
-    let e = match id {
-        1 => Event::Open(Page::History),
-        2 => Event::Open(Page::Settings),
-        3 => Event::CheckUpdate,
-        4 => Event::Quit,
-        _ => return false,
+    let Some(e) = crate::native::tray_event(id) else {
+        return false;
     };
     if kind == "clicked" {
         post(e);
@@ -177,16 +188,20 @@ fn menu_call(method: &str, args: &Variant) -> Option<Variant> {
             let root = id()?;
             let mut items = Vec::new();
             if root == 0 && args.child_value(1).get::<i32>()? != 0 {
-                for i in 1..=LABELS.len() as i32 {
+                for i in 1..=tray_labels().len() as i32 {
                     items.push((i, properties(i)?, Vec::<Variant>::new()).to_variant());
                 }
             }
-            (1u32, (root, properties(root)?, items)).to_variant()
+            (
+                REVISION.load(Ordering::Relaxed),
+                (root, properties(root)?, items),
+            )
+                .to_variant()
         }
         "GetGroupProperties" => {
             let mut ids = args.child_value(0).get::<Vec<i32>>()?;
             if ids.is_empty() {
-                ids.extend(0..=LABELS.len() as i32);
+                ids.extend(0..=tray_labels().len() as i32);
             }
             (ids.into_iter()
                 .filter_map(|i| Some((i, properties(i)?)))
@@ -222,7 +237,9 @@ mod tests {
         let args = (0i32, -1i32, Vec::<String>::new()).to_variant();
         let reply = menu_call("GetLayout", &args).unwrap();
         assert_eq!(reply.type_().as_str(), "(u(ia{sv}av))");
-        assert_eq!(reply.child_value(1).child_value(2).n_children(), 4);
+        assert_eq!(reply.child_value(1).child_value(2).n_children(), 3);
+        assert!(matches!(crate::native::tray_event(3), Some(Event::Quit)));
+        assert!(crate::native::tray_event(4).is_none());
         assert!(properties(i32::MIN).is_none());
     }
 }

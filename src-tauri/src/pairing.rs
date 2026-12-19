@@ -7,6 +7,7 @@
 //     I→T PairBegin{spake_a} ; T→I PairChallenge{spake_b}（密码 = PIN）
 //  4. 双方 finish 得 spake_key，通道内交换 PairIdentity{AEAD(身份载荷)}
 //  5. 校验通过 → 双方持久化对方公钥 → PairDone
+use crate::i18n::tr;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::oneshot;
@@ -115,7 +116,7 @@ fn verify_idpair_sig(
     let vk = VerifyingKey::from_bytes(ed_pk)?;
     let sig = b64_decode(sig_b64)?;
     vk.verify(&m, &Signature::from_bytes(&sig[..64].try_into().map_err(|_| AppError::protocol("sig 长度"))?))
-        .map_err(|_| AppError::protocol("身份签名无效"))
+        .map_err(|_| AppError::protocol(tr("身份签名无效", "Invalid identity signature")))
 }
 
 async fn read_plain<R: tokio::io::AsyncRead + Unpin>(
@@ -198,7 +199,7 @@ pub async fn handle_incoming_pairing(
             },
         )
         .await;
-        return Err(AppError::protocol("设备已配对"));
+        return Err(AppError::protocol(tr("设备已配对", "Already paired")));
     }
 
     // 我方材料 + PIN
@@ -238,7 +239,7 @@ pub async fn handle_incoming_pairing(
         respond: tx,
     });
     core.emit_devices();
-    core.notify("收到配对请求", &format!("「{name}」请求配对 · PIN {pin}（在设置中确认）"));
+    core.notify(tr("收到配对请求", "Pairing request"), &tr_format!("「{name}」请求配对 · PIN {pin}（在设置中确认）", "{name} wants to pair · PIN {pin}. Confirm in Settings."));
     if e2e_autopair() {
         log::info!("E2E 自动配对：自动接受来自 {name} 的请求");
         let _ = core.pairing.respond_incoming(&request_id, true);
@@ -276,7 +277,7 @@ pub async fn handle_incoming_pairing(
     let payload: IdentityPayload = serde_json::from_slice(&pt)?;
     verify_idpair_sig(&peer_ed_pk, &spake_a, &spake_b, &payload.sig)?;
     if payload.device_id != device_id || payload.ed_pk != ed_pk {
-        return Err(AppError::protocol("配对身份不一致"));
+        return Err(AppError::protocol(tr("配对身份不一致", "Pairing identity mismatch")));
     }
 
     // 回送我方身份
@@ -298,7 +299,7 @@ pub async fn handle_incoming_pairing(
     }
 
     persist_peer(&core.peers, &payload, fingerprint)?;
-    core.notify("配对成功", &format!("已与「{name}」配对，剪贴板将自动同步"));
+    core.notify(tr("配对成功", "Paired successfully"), &tr_format!("已与「{name}」配对，剪贴板将自动同步", "Paired with {name}."));
     core.emit_devices();
     Ok(())
 }
@@ -307,12 +308,12 @@ pub async fn handle_incoming_pairing(
 
 pub async fn start_pairing_outgoing(core: Arc<Core>, device_id: &str) -> AppResult<String> {
     if core.peers.is_paired(device_id) {
-        return Err(AppError::Other("设备已配对".into()));
+        return Err(AppError::Other(tr("设备已配对", "Already paired").into()));
     }
     let dev = core
         .registry
         .get(device_id)
-        .ok_or_else(|| AppError::UnknownDevice("设备不在线".into()))?;
+        .ok_or_else(|| AppError::UnknownDevice(tr("设备不在线", "Device offline").into()))?;
     // 同一台设备可能同时有局域网与 Tailscale 地址，依次尝试
     let mut stream = None;
     let mut last_err: Option<AppError> = None;
@@ -327,12 +328,12 @@ pub async fn start_pairing_outgoing(core: Arc<Core>, device_id: &str) -> AppResu
                 stream = Some(s);
                 break;
             }
-            Ok(Err(e)) => last_err = Some(AppError::net(format!("连接 {addr} 失败: {e}"))),
-            Err(_) => last_err = Some(AppError::net(format!("连接 {addr} 超时"))),
+            Ok(Err(e)) => last_err = Some(AppError::net(tr_format!("连接 {addr} 失败: {e}", "Could not connect to {addr}: {e}"))),
+            Err(_) => last_err = Some(AppError::net(tr_format!("连接 {addr} 超时", "Connection to {addr} timed out"))),
         }
     }
     let stream = stream.ok_or_else(|| {
-        last_err.unwrap_or_else(|| AppError::UnknownDevice("设备不在线".into()))
+        last_err.unwrap_or_else(|| AppError::UnknownDevice(tr("设备不在线", "Device offline").into()))
     })?;
 
     let my_nonce = random_nonce();
@@ -366,7 +367,7 @@ pub async fn start_pairing_outgoing(core: Arc<Core>, device_id: &str) -> AppResu
     } = msg
     else {
         if let PlainMsg::PairReject { reason } = msg {
-            return Err(AppError::Other(format!("对方拒绝: {reason}")));
+            return Err(AppError::Other(tr_format!("对方拒绝: {reason}", "Pairing declined: {reason}")));
         }
         return Err(AppError::protocol("期待 PairHelloAck"));
     };
@@ -377,7 +378,7 @@ pub async fn start_pairing_outgoing(core: Arc<Core>, device_id: &str) -> AppResu
     let peer_nonce = b64_decode(&peer_nonce_b64)?;
     verify_hello_material(&peer_ed_pk, &peer_id, &peer_nonce, &peer_sig, b"ds-pair2")?;
     if peer_id != device_id {
-        return Err(AppError::protocol("发现的设备与应答设备不一致"));
+        return Err(AppError::protocol(tr("发现的设备与应答设备不一致", "The responder did not match the discovered device")));
     }
 
     let pin = derive_pin(&my_nonce, &peer_nonce, &core.identity.ed_public_bytes(), &peer_ed_pk);
@@ -394,8 +395,8 @@ pub async fn start_pairing_outgoing(core: Arc<Core>, device_id: &str) -> AppResu
     });
     core.emit_devices();
     core.notify(
-        "配对请求已发出",
-        &format!("与「{peer_name}」配对 · PIN {pin}（请核对双方 PIN，打开托盘菜单确认）"),
+        tr("配对请求已发出", "Pairing request sent"),
+        &tr_format!("与「{peer_name}」配对 · PIN {pin}（请核对双方 PIN，打开托盘菜单确认）", "Pair with {peer_name} · PIN {pin}. Compare both PINs and confirm in Settings."),
     );
     if e2e_autopair() {
         log::info!("E2E 自动配对：自动确认发往 {peer_name} 的请求");
@@ -420,7 +421,7 @@ pub async fn start_pairing_outgoing(core: Arc<Core>, device_id: &str) -> AppResu
     let msg = tokio::time::timeout(STEP_TIMEOUT, read_plain(&mut reader)).await??;
     let PlainMsg::PairChallenge { spake } = msg else {
         if let PlainMsg::PairReject { reason } = msg {
-            return Err(AppError::Other(format!("对方拒绝: {reason}")));
+            return Err(AppError::Other(tr_format!("对方拒绝: {reason}", "Pairing declined: {reason}")));
         }
         return Err(AppError::protocol("期待 PairChallenge"));
     };
@@ -446,14 +447,14 @@ pub async fn start_pairing_outgoing(core: Arc<Core>, device_id: &str) -> AppResu
     let payload: IdentityPayload = serde_json::from_slice(&pt)?;
     verify_idpair_sig(&peer_ed_pk, &spake_a, &spake_b, &payload.sig)?;
     if payload.device_id != peer_id || payload.ed_pk != peer_ed_pk_b64 {
-        return Err(AppError::protocol("配对身份不一致"));
+        return Err(AppError::protocol(tr("配对身份不一致", "Pairing identity mismatch")));
     }
 
     write_plain(&mut writer, &PlainMsg::PairDone {}).await?;
 
     let fingerprint = crate::identity::fingerprint_of(&peer_ed_pk);
     persist_peer(&core.peers, &payload, fingerprint)?;
-    core.notify("配对成功", &format!("已与「{peer_name}」配对，剪贴板将自动同步"));
+    core.notify(tr("配对成功", "Paired successfully"), &tr_format!("已与「{peer_name}」配对，剪贴板将自动同步", "Paired with {peer_name}."));
     core.emit_devices();
     Ok(request_id)
 }
@@ -470,15 +471,15 @@ fn verify_hello_material(
     let id = hex::decode(device_id)?;
     let derived = crate::identity::derive_device_id(&VerifyingKey::from_bytes(ed_pk)?);
     if id != derived {
-        return Err(AppError::protocol("device_id 与公钥不匹配"));
+        return Err(AppError::protocol(tr("device_id 与公钥不匹配", "Device ID does not match the public key")));
     }
     let sig = b64_decode(sig_b64)?;
     let sig: [u8; 64] = sig
         .try_into()
-        .map_err(|_| AppError::protocol("签名长度错误"))?;
+        .map_err(|_| AppError::protocol(tr("签名长度错误", "Invalid signature length")))?;
     let vk = VerifyingKey::from_bytes(ed_pk)?;
     vk.verify(&sign_material(prefix, nonce, ed_pk), &Signature::from_bytes(&sig))
-        .map_err(|_| AppError::protocol("配对签名无效"))
+        .map_err(|_| AppError::protocol(tr("配对签名无效", "Invalid pairing signature")))
 }
 
 // hex 工具（本地小实现）

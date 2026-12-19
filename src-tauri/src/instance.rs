@@ -2,6 +2,7 @@
 //
 // 作用域是「当前用户」：锁文件在用户数据目录下，多用户桌面各自一个实例属预期行为
 // （各自剪贴板、各自端口）。
+use crate::i18n::tr;
 use crate::native::{Event, Page};
 use crate::state::Core;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -91,7 +92,7 @@ pub(crate) fn listen(core: Arc<Core>) -> io::Result<()> {
             match buf[16] {
                 1 => core.emit(Event::Open(Page::History)),
                 2 => core.emit(Event::Open(Page::Settings)),
-                0 => core.notify("SyncWave 同频", "已在运行，可从系统托盘菜单操作"),
+                0 => core.notify(tr("SyncWave 同频", "SyncWave"), tr("已在运行，可从系统托盘菜单操作", "Already running. Use the system tray menu.")),
                 _ => continue,
             }
             let _ = socket.send_to(b"ok", from).await;
@@ -124,7 +125,7 @@ pub(crate) fn activate(page: Option<Page>) -> io::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(io::Error::new(io::ErrorKind::TimedOut, "已有实例未应答"))
+    Err(io::Error::new(io::ErrorKind::TimedOut, tr("已有实例未应答", "The running instance did not respond")))
 }
 
 #[cfg(test)]

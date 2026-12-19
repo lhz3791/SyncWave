@@ -6,6 +6,7 @@ mod settings;
 #[path = "status_notifier.rs"]
 mod tray;
 use super::{Event, Page};
+use crate::i18n::tr;
 use crate::{
     commands::{self, Action, Row, Setting},
     state::Core,
@@ -42,7 +43,7 @@ pub(crate) fn run(
     core: Arc<Core>,
     initial: Option<Page>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    glib::set_application_name("SyncWave 同频");
+    glib::set_application_name(tr("SyncWave 同频", "SyncWave"));
     let main_loop = glib::MainLoop::new(None, false);
     let bus = tray::install()
         .map_err(|e| log::warn!("桌面托盘不可用: {e}"))
@@ -87,6 +88,21 @@ pub(super) fn post(event: Event) {
                 }
             }
             match event {
+                Event::LanguageChanged => {
+                    crate::i18n::apply(core.config.get().language);
+                    if let Some(bus) = bus {
+                        tray::language_changed(bus);
+                    }
+                    let old = std::mem::take(windows);
+                    // Closing a GTK window can synchronously call its destroy handler.
+                    drop(state);
+                    for (page, panel) in [Page::History, Page::Settings].into_iter().zip(old) {
+                        if let Some(panel) = panel {
+                            panel.window.close();
+                            post(Event::Open(page));
+                        }
+                    }
+                }
                 Event::CheckUpdate => crate::update::check(core),
                 Event::UpdatePrompt(prompt) => update_prompt(prompt),
                 Event::Open(page) => {
@@ -126,14 +142,14 @@ fn update_prompt(prompt: crate::update::Prompt) {
         gtk::ButtonsType::None,
         &prompt.title,
     );
-    dialog.set_title("SyncWave 更新");
+    dialog.set_title(tr("SyncWave 更新", "SyncWave Update"));
     dialog.set_secondary_text(Some(&prompt.message));
     if let Some(accept) = prompt.accept {
-        dialog.add_button("取消", ResponseType::Cancel);
+        dialog.add_button(tr("取消", "Cancel"), ResponseType::Cancel);
         dialog.add_button(accept, ResponseType::Accept);
         dialog.set_default_response(ResponseType::Cancel);
     } else {
-        dialog.add_button("关闭", ResponseType::Close);
+        dialog.add_button(tr("关闭", "Close"), ResponseType::Close);
     }
     let reply = RefCell::new(Some(prompt.reply));
     dialog.connect_response(move |d, response| {
@@ -224,10 +240,13 @@ impl Panel {
             }
             glib::Propagation::Proceed
         });
-        window.connect_destroy(move |_| {
+        window.connect_destroy(move |win| {
             DESKTOP.with(|d| {
                 if let Some(desktop) = d.borrow_mut().as_mut() {
-                    desktop.windows[page as usize].take();
+                    let slot = &mut desktop.windows[page as usize];
+                    if slot.as_ref().is_some_and(|panel| &panel.window == win) {
+                        slot.take();
+                    }
                 }
             });
         });

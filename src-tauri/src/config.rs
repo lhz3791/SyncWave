@@ -12,9 +12,22 @@ pub const DEFAULT_PORT: u16 = 41830;
 pub const DEFAULT_POLL_MS: u64 = 300;
 pub const DEFAULT_HISTORY_LIMIT_MB: u64 = 256;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[serde(alias = "zh-CN", alias = "zh_CN")]
+    Zh,
+    #[serde(alias = "en-US", alias = "en_US")]
+    En,
+    #[default]
+    #[serde(other)]
+    System,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub language: Language,
     /// 设备显示名（默认取主机名）
     pub device_name: String,
     /// TCP 监听端口
@@ -44,6 +57,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::System,
             device_name: default_device_name(),
             port: DEFAULT_PORT,
             poll_interval_ms: DEFAULT_POLL_MS,
@@ -214,6 +228,25 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_is_optional_and_persists_without_resetting_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        for raw in [
+            r#"{"receive_limit_gb":9}"#,
+            r#"{"language":"fr","receive_limit_gb":9}"#,
+        ] {
+            std::fs::write(dir.path().join("settings.json"), raw).unwrap();
+            let cfg = Config::load(dir.path()).unwrap();
+            assert_eq!(cfg.get().language, Language::System);
+            for language in [Language::En, Language::Zh, Language::System] {
+                cfg.update(|s| s.language = language).unwrap();
+                let saved = Config::load(dir.path()).unwrap().get();
+                assert_eq!(saved.language, language);
+                assert_eq!(saved.receive_limit_gb, 9);
+            }
+        }
+    }
 
     #[test]
     fn settings_roundtrip() {

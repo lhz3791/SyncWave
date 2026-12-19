@@ -1,5 +1,6 @@
 // 剪贴板历史：内存索引 + 落盘（index.json + blobs/）
 // 大文本、图片落盘为 blob，文本预览内联；上限 50 条自动裁剪并清理孤儿 blob。
+use crate::i18n::tr;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -84,16 +85,16 @@ impl HistoryItem {
         match &self.payload {
             HistoryPayload::Text { text, .. } => text_summary(text),
             HistoryPayload::Image { width, height, size, .. } => {
-                format!("图片 {}×{} ({})", width, height, human_size(*size))
+                tr_format!("图片 {}×{} ({})", "Image {}×{} ({})", width, height, human_size(*size))
             }
             HistoryPayload::Files { files, .. } => {
                 let total: u64 = files.iter().map(|f| f.size).sum();
                 let n = files.len();
                 let first = files.first().map(|f| f.name.clone()).unwrap_or_default();
                 if n == 1 {
-                    format!("文件 {} ({})", first, human_size(total))
+                    tr_format!("文件 {} ({})", "File: {} ({})", first, human_size(total))
                 } else {
-                    format!("{} 个文件，共 {}（含 {}）", n, human_size(total), first)
+                    tr_format!("{} 个文件，共 {}（含 {}）", "{} files, {} (including {})", n, human_size(total), first)
                 }
             }
         }
@@ -245,7 +246,7 @@ impl HistoryStore {
     /// 文本条目落盘正文（超长时调用）
     pub fn write_text_blob(&self, id: &str, text: &str) -> AppResult<String> {
         if text.len() as u64 > self.limit {
-            return Err(crate::error::AppError::Other("文本超出历史缓存上限".into()));
+            return Err(crate::error::AppError::Other(tr("文本超出历史缓存上限", "Text exceeds the history cache limit").into()));
         }
         let name = format!("{id}.txt");
         if let Err(e) = std::fs::write(self.blob_path(&name), text) {
@@ -262,7 +263,7 @@ impl HistoryStore {
         png: &[u8],
     ) -> AppResult<(String, String, u32, u32, u64)> {
         if png.len() as u64 > self.limit {
-            return Err(crate::error::AppError::Other("图片超出历史缓存上限".into()));
+            return Err(crate::error::AppError::Other(tr("图片超出历史缓存上限", "Image exceeds the history cache limit").into()));
         }
         let img = image::load_from_memory(png)?;
         let (w, h) = (img.width(), img.height());

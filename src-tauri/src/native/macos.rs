@@ -1,5 +1,6 @@
 //! AppKit 状态栏和原生面板。对象只在主线程持有，后台任务通过主队列发事件。
 use super::{Discovery, Event, Page};
+use crate::i18n::tr;
 use crate::{
     commands::{self, Action, Row, Setting},
     state::Core,
@@ -26,6 +27,7 @@ thread_local! {
 }
 
 struct Desktop {
+    item: Retained<NSStatusItem>,
     core: Arc<Core>,
     panels: RefCell<[Option<Panel>; 2]>,
 }
@@ -47,6 +49,7 @@ const FOLDER: isize = 2;
 const DISCOVER: isize = 3;
 const SAVE_LIMIT: isize = 4;
 const CHECK_UPDATE: isize = 5;
+const LANGUAGE: isize = 6;
 const OPTIONS: isize = 10;
 const ROWS: isize = 100;
 
@@ -71,13 +74,7 @@ define_class!(
     impl Target {
         #[unsafe(method(menuAction:))]
         fn menu_action(&self, item:&NSMenuItem) {
-            match item.tag() {
-                1=>post(Event::Open(Page::History)),
-                2=>post(Event::Open(Page::Settings)),
-                3=>post(Event::CheckUpdate),
-                4=>post(Event::Quit),
-                _=>{}
-            }
+            if let Some(event) = super::tray_event(item.tag() as i32) { post(event); }
         }
 
         #[unsafe(method(togglePreference:))]
@@ -97,6 +94,7 @@ define_class!(
                     SAVE=>Action::Rename(p.name.as_ref().unwrap().stringValue().to_string()),
                     SAVE_LIMIT=>Action::ReceiveLimit(p.limit.as_ref().unwrap().stringValue().to_string()),
                     CHECK_UPDATE=>{post(Event::CheckUpdate);return;}
+                    LANGUAGE=>Action::SwitchLanguage,
                     FOLDER=>Action::ReceiveDir,
                     DISCOVER=>Action::Discover,
                     tag if tag>=ROWS=>{
@@ -127,7 +125,10 @@ pub(crate) fn run(
     autoreleasepool(|_| {
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        let bar = NSStatusBar::systemStatusBar();
+        let item = bar.statusItemWithLength(NSVariableStatusItemLength);
         let this = Target::alloc(mtm).set_ivars(Desktop {
+            item: item.clone(),
             core: core.clone(),
             panels: RefCell::new([None, None]),
         });
@@ -136,8 +137,6 @@ pub(crate) fn run(
         TARGET.with(|t| {
             let _ = t.set(target.clone());
         });
-        let bar = NSStatusBar::systemStatusBar();
-        let item = bar.statusItemWithLength(NSVariableStatusItemLength);
         if let Some(button) = item.button(mtm) {
             let data = NSData::with_bytes(include_bytes!("../../icons/32x32.png"));
             if let Some(icon) = NSImage::initWithData(NSImage::alloc(), &data) {
@@ -146,14 +145,11 @@ pub(crate) fn run(
             } else {
                 button.setTitle(&ns("SyncWave"));
             }
-            button.setToolTip(Some(&ns("SyncWave 同频")));
+            button.setToolTip(Some(&ns(tr("SyncWave 同频", "SyncWave"))));
         }
         let menu = NSMenu::new(mtm);
-        for (i, title) in ["剪贴板", "设置", "检查更新", "退出"]
-            .into_iter()
-            .enumerate()
-        {
-            if i == 3 {
+        for (i, title) in super::tray_labels().into_iter().enumerate() {
+            if i == 2 {
                 menu.addItem(&NSMenuItem::separatorItem(mtm));
             }
             let entry = NSMenuItem::new(mtm);
@@ -213,16 +209,37 @@ impl Target {
                 }
             }
             Event::Notice(title, text) => notify(&title, &text),
+            Event::LanguageChanged => {
+                let desktop = self.ivars();
+                crate::i18n::apply(desktop.core.config.get().language);
+                if let Some(button) = desktop.item.button(mtm) {
+                    button.setToolTip(Some(&ns(tr("SyncWave 同频", "SyncWave"))));
+                }
+                if let Some(menu) = desktop.item.menu(mtm) {
+                    for (i, title) in super::tray_labels().into_iter().enumerate() {
+                        if let Some(entry) = menu.itemWithTag(i as isize + 1) {
+                            entry.setTitle(&ns(title));
+                        }
+                    }
+                }
+                let old = desktop.panels.take();
+                for (page, panel) in [Page::History, Page::Settings].into_iter().zip(old) {
+                    if let Some(panel) = panel {
+                        panel.window.close();
+                        post(Event::Open(page));
+                    }
+                }
+            }
             Event::CheckUpdate => crate::update::check(&self.ivars().core),
             Event::UpdatePrompt(p) => {
                 let alert = NSAlert::new(mtm);
                 alert.setMessageText(&ns(&p.title));
                 alert.setInformativeText(&ns(&p.message));
                 if let Some(accept) = p.accept {
-                    alert.addButtonWithTitle(&ns("取消"));
+                    alert.addButtonWithTitle(&ns(tr("取消", "Cancel")));
                     alert.addButtonWithTitle(&ns(accept));
                 } else {
-                    alert.addButtonWithTitle(&ns("关闭"));
+                    alert.addButtonWithTitle(&ns(tr("关闭", "Close")));
                 }
                 #[allow(deprecated)]
                 app.activateIgnoringOtherApps(true);
@@ -322,16 +339,26 @@ impl Panel {
             let image = NSImage::initWithData(NSImage::alloc(), &data);
             logo.setImage(image.as_deref());
             view.addSubview(&logo);
-            label(&view, rect(80., 508., 84., 22.), "设备名称", mtm)
-                .setFont(Some(&NSFont::boldSystemFontOfSize(14.)));
+            label(
+                &view,
+                rect(80., 508., 84., 22.),
+                tr("设备名称", "Device name"),
+                mtm,
+            )
+            .setFont(Some(&NSFont::boldSystemFontOfSize(14.)));
             let input = NSTextField::textFieldWithString(&ns(&cfg.device_name), mtm);
             input.setFrame(rect(164., 506., 270., 26.));
             view.addSubview(&input);
             name = Some(input);
-            target.button(&view, rect(443., 502., 101., 32.), "保存", SAVE);
-            heading(461., "设备与配对");
-            target.button(&view, rect(433., 457., 111., 32.), "查找设备", DISCOVER);
-            heading(291., "同步与偏好");
+            target.button(&view, rect(443., 502., 101., 32.), tr("保存", "Save"), SAVE);
+            heading(461., tr("设备与配对", "Devices & pairing"));
+            target.button(
+                &view,
+                rect(433., 457., 111., 32.),
+                tr("查找设备", "Find devices"),
+                DISCOVER,
+            );
+            heading(291., tr("同步与偏好", "Sync & preferences"));
             for (i, key) in Setting::ALL.into_iter().enumerate() {
                 let x = 35. + (i % 2) as f64 * 262.;
                 let y = 249. - (i / 2) as f64 * 34.;
@@ -348,14 +375,32 @@ impl Panel {
                 view.addSubview(&b);
                 checks.push(b);
             }
-            heading(165., "文件接收");
-            label(&view, rect(35., 122., 295., 21.), "接收目录", mtm);
+            heading(165., tr("文件接收", "Downloads"));
+            label(
+                &view,
+                rect(35., 122., 295., 21.),
+                tr("接收目录", "Download folder"),
+                mtm,
+            );
             muted(rect(35., 101., 368., 20.), &cfg.receive_dir);
-            target.button(&view, rect(416., 106., 112., 32.), "打开目录", FOLDER);
-            label(&view, rect(35., 72., 200., 22.), "容量上限", mtm);
+            target.button(
+                &view,
+                rect(416., 106., 112., 32.),
+                tr("打开目录", "Open folder"),
+                FOLDER,
+            );
+            label(
+                &view,
+                rect(35., 72., 200., 22.),
+                tr("容量上限", "Storage limit"),
+                mtm,
+            );
             muted(
                 rect(35., 52., 250., 19.),
-                "达到上限后暂停下载，不删除已有文件",
+                tr(
+                    "达到上限后暂停下载，不删除已有文件",
+                    "At the limit, downloads stop. Files stay.",
+                ),
             );
             let field =
                 NSTextField::textFieldWithString(&ns(&cfg.receive_limit_gb.to_string()), mtm);
@@ -363,7 +408,12 @@ impl Panel {
             view.addSubview(&field);
             limit = Some(field);
             label(&view, rect(383., 60., 32., 22.), "GB", mtm);
-            target.button(&view, rect(416., 54., 112., 32.), "保存上限", SAVE_LIMIT);
+            target.button(
+                &view,
+                rect(416., 54., 112., 32.),
+                tr("保存上限", "Save limit"),
+                SAVE_LIMIT,
+            );
             rect(22., 330., 516., 120.)
         } else {
             rect(12., 40., 536., 431.)
@@ -376,8 +426,19 @@ impl Panel {
         scroll.setAutohidesScrollers(true);
         view.addSubview(&scroll);
         let status_width = if page == Page::Settings {
-            target.button(&view, rect(416., 4., 112., 32.), "检查更新", CHECK_UPDATE);
-            384.
+            target.button(
+                &view,
+                rect(273., 4., 100., 32.),
+                super::language_button(),
+                LANGUAGE,
+            );
+            target.button(
+                &view,
+                rect(376., 4., 168., 32.),
+                tr("检查更新", "Check for updates"),
+                CHECK_UPDATE,
+            );
+            250.
         } else {
             521.
         };
@@ -408,9 +469,9 @@ impl Panel {
         let rows = commands::rows(core, page);
         if rows.is_empty() {
             self.status.setStringValue(&ns(if page == Page::History {
-                "暂无记录"
+                tr("暂无记录", "No history yet")
             } else {
-                "正在查找设备…"
+                tr("正在查找设备…", "Looking for devices…")
             }));
         } else if self.rows.is_empty() {
             self.status.setStringValue(&ns(""));
@@ -432,14 +493,17 @@ impl Panel {
             label(
                 &doc,
                 rect(14., height - 52., 460., 22.),
-                "尚未发现设备",
+                tr("尚未发现设备", "No devices found"),
                 mtm,
             )
             .setFont(Some(&NSFont::boldSystemFontOfSize(14.)));
             label(
                 &doc,
                 rect(14., height - 78., 460., 22.),
-                "在另一台设备上打开同频，然后查找设备",
+                tr(
+                    "在另一台设备上打开同频，然后查找设备",
+                    "Open SyncWave on another computer, then search again.",
+                ),
                 mtm,
             )
             .setTextColor(Some(&NSColor::secondaryLabelColor()));
@@ -449,7 +513,17 @@ impl Panel {
             let y = height - (index + 1) as f64 * 60.;
             let mut right = width;
             for (title, action) in row.buttons.iter().rev() {
-                let width = if title.chars().count() > 2 { 100. } else { 61. };
+                let width = if crate::i18n::english() {
+                    if title.len() > 8 {
+                        144.
+                    } else {
+                        74.
+                    }
+                } else if title.chars().count() > 2 {
+                    100.
+                } else {
+                    61.
+                };
                 right -= width;
                 target.button(
                     &doc,

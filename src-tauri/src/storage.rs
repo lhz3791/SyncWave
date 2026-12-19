@@ -48,8 +48,8 @@ impl ReceiveQuota {
             let mut reserved = quota.0.lock().unwrap();
             let needed = bytes.saturating_add(*reserved);
             if needed > limit || used_bytes(&root, limit - needed)? > limit - needed {
-                return Err(AppError::Other(format!(
-                    "接收目录空间不足（上限 {}，本次 {}），请移出旧文件后重试",
+                return Err(AppError::Other(tr_format!(
+                    "接收目录空间不足（上限 {}，本次 {}），请移出旧文件后重试", "Download limit exceeded (limit: {}, requested: {}). Move existing files and retry.",
                     human_size(limit),
                     human_size(bytes)
                 )));
@@ -59,7 +59,7 @@ impl ReceiveQuota {
             Ok(Reservation { root, quota, bytes })
         })
         .await
-        .map_err(|e| AppError::Other(format!("检查接收目录失败：{e}")))?
+        .map_err(|e| AppError::Other(tr_format!("检查接收目录失败：{e}", "Cannot inspect the download folder: {e}")))?
     }
 }
 
