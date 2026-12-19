@@ -1,2 +1,4 @@
 101 ICON "icons/icon.ico"
 1 24 "windows.manifest"
+102 RCDATA "../LICENSE"
+103 RCDATA "../THIRD-PARTY-NOTICES.txt"

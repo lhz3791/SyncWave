@@ -11,6 +11,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
 install -m755 src-tauri/target/release/syncwave "$app/Contents/MacOS/syncwave"
 cp src-tauri/icons/icon.icns "$app/Contents/Resources/SyncWave.icns"
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
+cp THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 plist="$app/Contents/Info.plist"
 plutil -create xml1 "$plist"
 plutil -insert CFBundleName -string SyncWave "$plist"

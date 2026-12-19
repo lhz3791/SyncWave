@@ -136,4 +136,4 @@ Release 使用 `opt-level=3`、LTO、单代码生成单元、`panic=abort` 和�
 
 ## 许可证
 
-项目原创代码和图标采用 [MIT 许可证](LICENSE)。第三方组件保留各自许可证；再分发二进制时需同时遵守其许可和署名要求，详见[发布指南](docs/RELEASING.md)。
+项目原创代码和图标采用 [MIT 许可证](LICENSE)。[第三方许可、署名和源码下载地址](THIRD-PARTY-NOTICES.txt) 随安装包分发，Windows 便携版将项目和第三方许可嵌入 RCDATA 资源 102、103。再分发时请遵守对应许可证，详见[发布指南](docs/RELEASING.md)。

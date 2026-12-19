@@ -11,6 +11,7 @@ trap 'rm -rf "$root"' EXIT
 mkdir -p dist "$root/DEBIAN" "$root/usr/share/applications"
 install -Dm755 src-tauri/target/release/syncwave "$root/usr/bin/syncwave"
 install -Dm644 LICENSE "$root/usr/share/doc/syncwave/copyright"
+install -Dm644 THIRD-PARTY-NOTICES.txt "$root/usr/share/doc/syncwave/THIRD-PARTY-NOTICES.txt"
 install -Dm644 scripts/logo.svg "$root/usr/share/icons/hicolor/scalable/apps/syncwave.svg"
 printf '%s\n' 'Package: syncwave' "Version: $version" "Architecture: $arch" \
   'Maintainer: SyncWave <370131081+lhz3791@users.noreply.github.com>' \

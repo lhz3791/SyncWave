@@ -4,7 +4,7 @@
 
 - 确认你有权发布代码和图标，确认 MIT 许可及版权署名。检查提交者姓名、邮箱、分支、标签和全部 Git 历史；清理工作树不会删除历史。旧仓库含私人信息时，在已检查、不含 `.git` 的源码副本中创建新仓库，不要推送旧分支或标签。**若发现真实密钥泄露，应先轮换或吊销。**
 - 配置公开的安全报告渠道，启用 GitHub Private vulnerability reporting、Secret scanning、Push protection；保护默认分支和 `v*` 标签，为 `release` 环境设置审批和受保护的标签策略。不要让未审查的代码接触签名密钥。
-- 审查 `Cargo.lock`、构建操作和供应链。用 `cargo audit` 检查已知公告。对每个分发目标用 `cargo metadata --locked --filter-platform <target> --format-version 1` 和许可证工具（如 cargo-about）核对依赖、版权、NOTICE 和再分发义务。第三方并非全部采用 MIT，例如 `option-ext` 采用 MPL-2.0。发布前补齐对应版本的许可证、源码获取说明及二进制随附材料，亦需覆盖便携版；仅有项目 LICENSE 不能替代这些步骤。
+- 审查 `Cargo.lock`、构建操作和供应链。用 `cargo audit` 检查已知公告。对每个分发目标用 `cargo metadata --locked --filter-platform <target> --format-version 1` 和许可证工具（如 cargo-about）核对依赖、版权、NOTICE 和再分发义务。第三方并非全部采用 MIT，例如 `option-ext` 采用 MPL-2.0。依赖、发布版本或平台变更时须复核并更新根目录 `THIRD-PARTY-NOTICES.txt` 中的许可证、署名与对应版本源码获取说明。各平台脚本将其随包分发，Windows 便携版也通过 `windows.rc` 内嵌。
 - Linux 包使用维护者的 GitHub 隐私邮箱标识，项目反馈请通过 GitHub Issues，安全问题请按 SECURITY.md 私下报告。Windows 和 macOS 应分别配置平台签名和公证；务必在生成清单**之前**完成所有会修改文件的步骤。
 
 ## 配置签名（每个独立发行渠道只做一次）
