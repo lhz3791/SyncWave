@@ -51,7 +51,7 @@ jobs:
       - name: App bundle and disk image
         if: runner.os == 'macOS'
         run: scripts/package-macos.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: SyncWave-${{ runner.os }}-${{ runner.arch }}
           if-no-files-found: error
