@@ -51,10 +51,8 @@ pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
         pixels.into_raw(),
     )]
     .to_variant();
-    bus.register_object(
-        PATH,
-        &xml.lookup_interface(ITEM).unwrap(),
-        |_, _, _, _, method, _, reply| {
+    bus.register_object(PATH, &xml.lookup_interface(ITEM).unwrap())
+        .method_call(|_, _, _, _, method, _, reply| {
             if method == "Activate" {
                 post(Event::Open(Page::History));
             }
@@ -62,8 +60,8 @@ pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
                 post(Event::Open(Page::Settings));
             }
             reply.return_value(None);
-        },
-        move |_, _, _, _, key| match key {
+        })
+        .property(move |_, _, _, _, key| match key {
             "Category" => "ApplicationStatus".to_variant(),
             "Id" => "syncwave".to_variant(),
             "Title" => tr("SyncWave 同频", "SyncWave").to_variant(),
@@ -73,13 +71,10 @@ pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
             "ItemIsMenu" => true.to_variant(),
             "Menu" => ObjectPath::try_from(MENU_PATH).unwrap().to_variant(),
             _ => "".to_variant(),
-        },
-        |_, _, _, _, _, _| false,
-    )?;
-    bus.register_object(
-        MENU_PATH,
-        &xml.lookup_interface(MENU).unwrap(),
-        |_, _, _, _, method, args, reply| {
+        })
+        .build()?;
+    bus.register_object(MENU_PATH, &xml.lookup_interface(MENU).unwrap())
+        .method_call(|_, _, _, _, method, args, reply| {
             if let Some(value) = menu_call(method, &args) {
                 reply.return_value(Some(&value));
             } else {
@@ -88,15 +83,14 @@ pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
                     "Unknown menu item",
                 );
             }
-        },
-        |_, _, _, _, key| match key {
+        })
+        .property(|_, _, _, _, key| match key {
             "Version" => 3u32.to_variant(),
             "TextDirection" => "ltr".to_variant(),
             "IconThemePath" => Vec::<String>::new().to_variant(),
             _ => "normal".to_variant(),
-        },
-        |_, _, _, _, _, _| false,
-    )?;
+        })
+        .build()?;
     // Shell 重启、登录时托盘扩展延迟加载均由 NameOwnerChanged 重新注册。
     gio::bus_watch_name_on_connection(
         &bus,

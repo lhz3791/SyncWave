@@ -89,7 +89,7 @@ Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, ena
 <details>
 <summary><strong>Requirements, build commands, and packaging</strong></summary>
 
-Use Rust 1.89+ and a native toolchain. Run commands from the repository root. The directory name `src-tauri` is historical; Tauri is not required.
+Use Rust 1.92+ and a native toolchain. Run commands from the repository root. The directory name `src-tauri` is historical; Tauri is not required.
 
 - **Linux:** GTK 3 development headers, a C compiler, and pkg-config. On Ubuntu: `sudo apt install build-essential pkg-config libgtk-3-dev xdg-utils curl ca-certificates`. RPM packaging requires `rpmbuild` (`rpm` on Ubuntu, `rpm-build` on Fedora).
 - **Windows:** Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and NSIS 3.

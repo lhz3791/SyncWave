@@ -89,7 +89,7 @@ Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘�
 <details>
 <summary><strong>运行依赖、编译与三平台打包</strong></summary>
 
-使用 Rust 1.89+ 和对应平台的原生工具链，在仓库根目录执行命令。`src-tauri/` 仅沿用旧目录名，不依赖 Tauri。
+使用 Rust 1.92+ 和对应平台的原生工具链，在仓库根目录执行命令。`src-tauri/` 仅沿用旧目录名，不依赖 Tauri。
 
 - **Linux**：需要 GTK 3 开发包、C 编译器和 pkg-config。Ubuntu 可执行 `sudo apt install build-essential pkg-config libgtk-3-dev xdg-utils curl ca-certificates`。构建 RPM 需 `rpmbuild`（Ubuntu 安装 `rpm`，Fedora 安装 `rpm-build`）。
 - **Windows**：Rust MSVC、Visual Studio C++ Build Tools、Windows SDK 和 NSIS 3。
