@@ -52,6 +52,8 @@ Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, ena
 2. Under **Devices & pairing**, choose the other computer and click **Pair**. Confirm only if the six-digit PIN matches on both screens.
 3. With **Auto sync** enabled, copy text or a screenshot, then paste it on the other computer. For files, open **History** there and choose **Get & copy** before pasting.
 
+**Renaming a device** — Edit the name at the top of Settings. With v0.1.2 or later on both computers, paired devices see the new name while connected or the next time they reconnect. Existing history entries keep their original source names.
+
 **Upgrading from DataShare?** Quit the old app before installing. SyncWave reuses the old profile when it finds an existing identity or instance lock and no new identity. Configured receive folders, pairing and history stay in place.
 
 ## Highlights
@@ -78,9 +80,9 @@ Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, ena
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+V` / `⌘V` | Paste in the destination app |
-| `Ctrl+F` | Search summaries and device names in Linux clipboard history |
-| `Enter` | Copy a local search result without triggering a download |
-| `Esc` | Clear the search, reset the filter, then close the Linux history window |
+| `Ctrl+F` | Search summaries and device names in History on Linux and Windows |
+| `Enter` | In the search box, copy the first result if already on this device |
+| `Esc` | Clear the search, reset the filter, then close History on Linux and Windows |
 
 ## Build from source
 

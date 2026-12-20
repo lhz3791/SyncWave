@@ -165,10 +165,15 @@ pub fn multi_instance_enabled() -> bool {
     )
 }
 
+pub(crate) fn valid_device_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().count() <= 32 && !name.chars().any(char::is_control)
+}
+
 /// 运行期配置容器：读写都加锁，支持设置页热更新
 pub struct Config {
     pub data_dir: PathBuf,
     settings: RwLock<Settings>,
+    device_name: tokio::sync::watch::Sender<String>,
 }
 
 impl Config {
@@ -199,8 +204,13 @@ impl Config {
         }
         Ok(Self {
             data_dir: data_dir.to_path_buf(),
+            device_name: tokio::sync::watch::channel(settings.device_name.clone()).0,
             settings: RwLock::new(settings),
         })
+    }
+
+    pub(crate) fn watch_device_name(&self) -> tokio::sync::watch::Receiver<String> {
+        self.device_name.subscribe()
     }
 
     pub fn get(&self) -> Settings {
@@ -212,6 +222,10 @@ impl Config {
         let mut next = guard.clone();
         f(&mut next);
         self.persist(&next)?;
+        // 只发布落盘成功的名称；同一把锁保证连续改名的顺序。
+        if guard.device_name != next.device_name {
+            self.device_name.send_replace(next.device_name.clone());
+        }
         *guard = next.clone();
         Ok(next)
     }

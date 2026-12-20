@@ -3,8 +3,6 @@ use super::{button, class, icon, label, text, Action, Core, Page, Row, Setting};
 use crate::i18n::tr;
 use crate::{commands, native::Discovery};
 use gtk::{
-    gdk,
-    gdk_pixbuf::Pixbuf,
     prelude::*,
     Align,
     Orientation::{Horizontal, Vertical},
@@ -28,6 +26,13 @@ fn icon_button(name: &str, tip: &str) -> gtk::Button {
     class(&b, "flat");
     class(&b, "ds-icon-button");
     b
+}
+
+fn option_icon(name: &str) -> gtk::Image {
+    let image = icon(name, 18);
+    image.set_valign(Align::Center);
+    class(&image, "ds-option");
+    image
 }
 
 fn card() -> gtk::Box {
@@ -175,25 +180,13 @@ impl Settings {
         class(window, "ds-settings");
         let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scroll.set_propagate_natural_height(true);
-        scroll.set_max_content_height(640);
-        scroll.set_min_content_height(320);
-        window.set_default_size(536, -1);
         overlay.add(&scroll);
-        let root = gtk::Box::new(Vertical, 18);
+        let root = gtk::Box::new(Vertical, 14);
         root.set_margin(22);
         scroll.add(&root);
         let s = core.config.get();
         let top = gtk::Box::new(Horizontal, 12);
-        let scale = window.scale_factor();
-        let edge = 48 * scale;
-        if let Some(logo) = Pixbuf::from_read(&include_bytes!("../../icons/128x128.png")[..])
-            .ok()
-            .and_then(|p| p.scale_simple(edge, edge, gtk::gdk_pixbuf::InterpType::Bilinear))
-            .and_then(|p| p.create_surface(scale, None::<&gdk::Window>))
-        {
-            top.add(&gtk::Image::from_surface(Some(&logo)));
-        }
+        top.add(&super::logo(window, 46));
         let identity = gtk::Box::new(Vertical, 0);
         identity.set_hexpand(true);
         let name = Editor::new(core, false);
@@ -226,11 +219,11 @@ impl Settings {
         head.add(&find);
         let device_box = card();
         let empty = gtk::Box::new(Horizontal, 12);
-        class(&empty, "ds-device");
-        let network = icon("network-workgroup-symbolic", 20);
-        class(&network, "ds-avatar");
+        class(&empty, "ds-row");
+        let network = icon("network-workgroup-symbolic", 18);
+        class(&network, "ds-icon");
         empty.add(&network);
-        let hint = gtk::Box::new(Vertical, 3);
+        let hint = gtk::Box::new(Vertical, 2);
         hint.add(&text(tr("尚未发现设备", "No devices found"), "ds-title"));
         hint.add(&text(
             tr(
@@ -249,67 +242,12 @@ impl Settings {
         root.add(&devices);
 
         let (options, _) = section(tr("同步与偏好", "Sync & preferences"));
-        let grid = gtk::Grid::new();
-        grid.set_column_homogeneous(true);
-        class(&grid, "ds-card");
+        let grid = card();
         let mut switches = vec![];
-        for (i, key) in Setting::ALL.into_iter().enumerate() {
-            let (symbol, hint) = match key {
-                Setting::Sync => (
-                    "view-refresh-symbolic",
-                    tr(
-                        "自动同步文本和图片，文件按需下载",
-                        "Sync text and images automatically. Download files on demand.",
-                    ),
-                ),
-                Setting::Notify => (
-                    "preferences-system-notifications-symbolic",
-                    tr(
-                        "收到剪贴板内容时显示系统通知",
-                        "Show a notification when clipboard content arrives",
-                    ),
-                ),
-                Setting::Autostart => (
-                    "system-shutdown-symbolic",
-                    tr(
-                        "登录后自动在托盘运行",
-                        "Start in the system tray when you sign in",
-                    ),
-                ),
-                Setting::Tailscale => (
-                    "network-workgroup-symbolic",
-                    tr(
-                        "通过 Tailscale 查找其他网络上的设备",
-                        "Find computers on other networks using Tailscale",
-                    ),
-                ),
-            };
-            let cell = gtk::Box::new(Horizontal, 10);
-            class(&cell, "ds-option");
-            if i % 2 == 1 {
-                class(&cell, "ds-right");
-            }
-            if i >= 2 {
-                class(&cell, "ds-bottom");
-            }
-            let img = icon(symbol, 16);
-            class(&img, "ds-symbol");
-            cell.add(&img);
-            let title = gtk::Label::new(Some(key.title()));
-            title.set_xalign(0.0);
-            title.set_hexpand(true);
-            cell.add(&title);
-            let switch = gtk::Switch::new();
-            switch.set_valign(Align::Center);
-            switch.set_active(key.get(&s));
-            title.set_mnemonic_widget(Some(&switch));
+        for key in Setting::ALL {
             let enabled = key.available();
-            switch.set_sensitive(enabled);
-            title.set_sensitive(enabled);
-            if enabled {
-                switch.set_tooltip_text(Some(hint));
-            } else {
-                cell.set_tooltip_text(Some(if key == Setting::Tailscale {
+            let hint = if !enabled {
+                if key == Setting::Tailscale {
                     tr(
                         "未找到 Tailscale，请先安装后重新打开设置",
                         "Install Tailscale, then reopen Settings.",
@@ -319,8 +257,50 @@ impl Settings {
                         "多实例调试时无法修改开机启动",
                         "Login settings are unavailable in multi-instance mode.",
                     )
-                }));
-            }
+                }
+            } else {
+                match key {
+                    Setting::Sync => tr(
+                        "自动同步文本和图片，文件按需下载",
+                        "Sync text and images. Download files on demand.",
+                    ),
+                    Setting::Notify => tr(
+                        "收到剪贴板内容时显示系统通知",
+                        "Show a notification when clipboard content arrives",
+                    ),
+                    Setting::Autostart => tr(
+                        "登录后自动在托盘运行",
+                        "Start in the system tray when you sign in",
+                    ),
+                    Setting::Tailscale => tr(
+                        "通过 Tailscale 查找其他网络上的设备",
+                        "Find computers on other networks using Tailscale",
+                    ),
+                }
+            };
+            let cell = gtk::Box::new(Horizontal, 12);
+            class(&cell, "ds-row");
+            let image = option_icon(match key {
+                Setting::Sync => "view-refresh-symbolic",
+                Setting::Notify => "preferences-system-notifications-symbolic",
+                Setting::Autostart => "system-shutdown-symbolic",
+                Setting::Tailscale => "network-workgroup-symbolic",
+            });
+            image.set_sensitive(enabled);
+            cell.add(&image);
+            let info = gtk::Box::new(Vertical, 2);
+            info.set_hexpand(true);
+            let title = label(key.title());
+            info.add(&title);
+            info.add(&text(hint, "ds-muted"));
+            cell.set_tooltip_text(Some(hint));
+            cell.add(&info);
+            let switch = gtk::Switch::new();
+            switch.set_valign(Align::Center);
+            switch.set_active(key.get(&s));
+            title.set_mnemonic_widget(Some(&switch));
+            switch.set_sensitive(enabled);
+            info.set_sensitive(enabled);
             let c = core.clone();
             switch.connect_active_notify(move |b| {
                 if b.is_active() != key.get(&c.config.get()) {
@@ -328,7 +308,7 @@ impl Settings {
                 }
             });
             cell.add(&switch);
-            grid.attach(&cell, (i % 2) as i32, (i / 2) as i32, 1, 1);
+            grid.add(&cell);
             switches.push((key, switch));
         }
         options.add(&grid);
@@ -337,11 +317,9 @@ impl Settings {
         let (files, _) = section(tr("文件接收", "Downloads"));
         let storage = card();
         let folder = gtk::Box::new(Horizontal, 12);
-        class(&folder, "ds-storage");
-        let img = icon("folder-download-symbolic", 18);
-        class(&img, "ds-symbol");
-        folder.add(&img);
-        let path = gtk::Box::new(Vertical, 3);
+        class(&folder, "ds-row");
+        folder.add(&option_icon("folder-symbolic"));
+        let path = gtk::Box::new(Vertical, 2);
         path.add(&label(tr("接收目录", "Download folder")));
         let location = text(&s.receive_dir, "ds-muted");
         location.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
@@ -355,17 +333,13 @@ impl Settings {
             tr("打开目录", "Open folder"),
             Action::ReceiveDir,
         );
-        class(&open, "ds-secondary");
         open.set_valign(Align::Center);
         folder.add(&open);
         storage.add(&folder);
         let quota = gtk::Box::new(Horizontal, 12);
-        class(&quota, "ds-storage");
-        class(&quota, "ds-bottom");
-        let img = icon("drive-harddisk-symbolic", 18);
-        class(&img, "ds-symbol");
-        quota.add(&img);
-        let info = gtk::Box::new(Vertical, 3);
+        class(&quota, "ds-row");
+        quota.add(&option_icon("drive-harddisk-symbolic"));
+        let info = gtk::Box::new(Vertical, 2);
         info.add(&label(tr("容量上限", "Storage limit")));
         info.add(&text(
             tr(
@@ -381,7 +355,7 @@ impl Settings {
         files.add(&storage);
         root.add(&files);
 
-        let about = gtk::Box::new(Horizontal, 10);
+        let about = gtk::Box::new(Horizontal, 4);
         about.add(&text(
             concat!("SyncWave  ·  v", env!("CARGO_PKG_VERSION")),
             "ds-muted",
@@ -393,7 +367,6 @@ impl Settings {
             Action::SwitchLanguage,
         );
         class(&language, "flat");
-        class(&language, "ds-accent");
         language.set_tooltip_text(Some(tr("切换到英文", "Switch to Simplified Chinese")));
         about.add(&language);
         let update = gtk::Button::with_label(tr("检查更新", "Check for updates"));
@@ -441,7 +414,7 @@ impl Settings {
 
 pub(super) fn device(core: &Arc<Core>, row: &Row) -> gtk::Box {
     let line = gtk::Box::new(Horizontal, 12);
-    class(&line, "ds-device");
+    class(&line, "ds-row");
     let prompt = matches!(row.buttons.first(), Some((_, Action::Respond(..))));
     let img = icon(
         if prompt {
@@ -449,11 +422,11 @@ pub(super) fn device(core: &Arc<Core>, row: &Row) -> gtk::Box {
         } else {
             "computer-symbolic"
         },
-        20,
+        18,
     );
-    class(&img, "ds-avatar");
+    class(&img, "ds-icon");
     line.add(&img);
-    let content = gtk::Box::new(Vertical, 3);
+    let content = gtk::Box::new(Vertical, 2);
     let title = text(&row.title, if prompt { "ds-pin" } else { "ds-title" });
     title.set_tooltip_text(Some(&row.title));
     content.add(&title);
@@ -469,7 +442,7 @@ pub(super) fn device(core: &Arc<Core>, row: &Row) -> gtk::Box {
             if matches!(action, Action::Pair(_) | Action::Respond(_, true)) {
                 "suggested-action"
             } else {
-                "ds-secondary"
+                "ds-plain"
             },
         );
         if matches!(action, Action::Unpair(_)) {

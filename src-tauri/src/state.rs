@@ -241,8 +241,8 @@ impl Core {
         native
     }
 
-    /// 启动或重启剪贴板监视线程（设备名/轮询间隔变化时调用）
-    pub fn restart_monitor(&self, device_name: &str, poll_ms: u64) {
+    /// 启动或重启剪贴板监视线程，设备名由监视线程在捕获时读取。
+    pub fn restart_monitor(&self, poll_ms: u64) {
         let mut guard = self.monitor.lock().unwrap();
         if let Some(old) = guard.tx.take() {
             let _ = old.send(ClipCmd::Shutdown);
@@ -255,7 +255,7 @@ impl Core {
             rx,
             poll_ms,
             self.device_id_hex(),
-            device_name.to_string(),
+            self.config.watch_device_name(),
             // 沿用旧指纹：重启后不要把当前剪贴板当成"新复制"再广播一轮
             self.last_fp.clone(),
             self.clip_change.subscribe(),

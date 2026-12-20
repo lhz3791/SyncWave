@@ -42,6 +42,10 @@ fn tray_event(id: i32) -> Option<Event> {
     }
 }
 
+fn history_heading() -> &'static str {
+    tr("剪贴板历史", "Clipboard history")
+}
+
 fn language_button() -> &'static str {
     tr("English", "简体中文")
 }

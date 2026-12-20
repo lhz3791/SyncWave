@@ -1,6 +1,6 @@
 [package]
 name = "syncwave"
-version = "0.1.1"
+version = "0.1.2"
 description = "跨设备剪贴板同步：文本和图片自动同步，文件按需传输"
 publish = false
 license = "MIT"
@@ -75,6 +75,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_Storage_FileSystem",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dwm",
   "Win32_UI_Controls",
   "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",

@@ -165,21 +165,22 @@ fn install_styles() {
     let Some(screen) = gdk::Screen::default() else {
         return;
     };
-    for css in [
+    // 一份样式表：共享的颜色定义与基础控件在前，两个页面只补充各自的布局。
+    let css = concat!(
+        include_str!("linux_common.css"),
         include_str!("linux_settings.css"),
         include_str!("linux_history.css"),
-    ] {
-        let provider = gtk::CssProvider::new();
-        if let Err(e) = provider.load_from_data(css.as_bytes()) {
-            log::warn!("面板样式加载失败: {e}");
-            continue;
-        }
-        gtk::StyleContext::add_provider_for_screen(
-            &screen,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+    );
+    let provider = gtk::CssProvider::new();
+    if let Err(e) = provider.load_from_data(css.as_bytes()) {
+        log::warn!("面板样式加载失败: {e}");
+        return;
     }
+    gtk::StyleContext::add_provider_for_screen(
+        &screen,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
 }
 
 fn class(widget: &impl IsA<gtk::Widget>, name: &str) {
@@ -190,6 +191,16 @@ fn icon(name: &str, size: i32) -> gtk::Image {
     let img = gtk::Image::from_icon_name(Some(name), gtk::IconSize::Menu);
     img.set_pixel_size(size);
     img
+}
+
+fn logo(window: &gtk::Window, size: i32) -> gtk::Image {
+    let scale = window.scale_factor();
+    let edge = size * scale;
+    let surface = Pixbuf::from_read(&include_bytes!("../../icons/128x128.png")[..])
+        .ok()
+        .and_then(|p| p.scale_simple(edge, edge, gtk::gdk_pixbuf::InterpType::Bilinear))
+        .and_then(|p| p.create_surface(scale, None::<&gdk::Window>));
+    gtk::Image::from_surface(surface.as_ref())
 }
 
 fn label(text: &str) -> gtk::Label {
@@ -218,6 +229,20 @@ impl Panel {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_title(page.title());
         window.set_position(gtk::WindowPosition::Center);
+        // 历史与设置共用同一窗口尺寸和外观。
+        window.set_default_size(560, 680);
+        class(&window, "ds-window");
+        // 跟随实际主题色，包括运行时切换和 GTK_THEME 覆盖。
+        window.connect_style_updated(|window| {
+            let style = window.style_context();
+            if let Some(base) = style.lookup_color("theme_base_color") {
+                if base.red() + base.green() + base.blue() < 1.5 {
+                    style.add_class("ds-dark");
+                } else {
+                    style.remove_class("ds-dark");
+                }
+            }
+        });
         window.connect_key_press_event(move |win, e| {
             if e.keyval() == gdk::keys::constants::Escape {
                 let cancelled = DESKTOP.with(|d| {

@@ -1,6 +1,6 @@
 //! 历史窗口只对已有的预览做筛选，不读取正文或重新解码缩略图。
 use super::{class, icon, text, Action, Content, Core, Page, Row, DESKTOP};
-use crate::commands::{self, RowKind};
+use crate::commands::{self, Filter, RowKind};
 use crate::i18n::tr;
 use gtk::{
     gdk,
@@ -12,28 +12,6 @@ use gtk::{
 };
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Filter {
-    All,
-    Text,
-    Link,
-    Image,
-    Files,
-}
-
-impl Filter {
-    fn matches(self, kind: RowKind) -> bool {
-        matches!(
-            (self, kind),
-            (Self::All, _)
-                | (Self::Text, RowKind::Text | RowKind::Path)
-                | (Self::Link, RowKind::Link)
-                | (Self::Image, RowKind::Image { .. })
-                | (Self::Files, RowKind::Files { .. })
-        )
-    }
-}
-
 pub(super) struct History {
     search: gtk::SearchEntry,
     tabs: Vec<(Filter, gtk::RadioButton)>,
@@ -41,6 +19,7 @@ pub(super) struct History {
     scroll: gtk::ScrolledWindow,
     empty: gtk::Box,
     hint: gtk::Label,
+    reset: gtk::Button,
 }
 
 fn with_history(f: impl FnOnce(&History, &[(Row, gtk::Box)], &Arc<Core>)) {
@@ -65,43 +44,34 @@ fn refilter() {
     });
 }
 
-fn pending(kind: RowKind) -> bool {
-    matches!(
-        kind,
-        RowKind::Image { pending: true } | RowKind::Files { pending: true }
-    )
-}
-
 impl History {
     pub(super) fn new(window: &gtk::Window, list: &gtk::Box, overlay: &gtk::Overlay) -> Self {
         class(window, "ds-history");
-        window.set_default_size(560, 540);
         let root = gtk::Box::new(Vertical, 0);
         overlay.add(&root);
-        let head = gtk::Box::new(Vertical, 10);
+        let head = gtk::Box::new(Vertical, 12);
         class(&head, "clip-head");
         root.add(&head);
+        let top = gtk::Box::new(Horizontal, 12);
+        top.add(&super::logo(window, 40));
+        let title = text(crate::native::history_heading(), "ds-name");
+        top.add(&title);
         let search = gtk::SearchEntry::new();
-        search.set_placeholder_text(Some(tr(
-            "搜索历史摘要或设备",
-            "Search history or device names",
-        )));
+        search.set_valign(Align::Center);
+        search.set_width_chars(11);
+        search.set_hexpand(true);
+        search.set_placeholder_text(Some(tr("搜索内容或设备", "Search clips or devices")));
         search.set_tooltip_text(Some(tr(
             "Ctrl+F 搜索，Enter 复制第一条结果（不自动下载）",
             "Ctrl+F to search. Enter copies a local result without downloading.",
         )));
         search.set_max_length(180);
         search.connect_changed(|_| refilter());
-        head.add(&search);
+        top.add(&search);
+        head.add(&top);
         let bar = gtk::Box::new(Horizontal, 4);
         let mut tabs = Vec::new();
-        for (kind, title) in [
-            (Filter::All, tr("全部", "All")),
-            (Filter::Text, tr("文本", "Text")),
-            (Filter::Link, tr("链接", "Links")),
-            (Filter::Image, tr("图片", "Images")),
-            (Filter::Files, tr("文件", "Files")),
-        ] {
+        for (kind, title) in Filter::tabs() {
             let tab = match tabs.first() {
                 None => gtk::RadioButton::with_label(title),
                 Some((_, first)) => gtk::RadioButton::with_label_from_widget(first, title),
@@ -116,7 +86,7 @@ impl History {
             bar.add(&tab);
             tabs.push((kind, tab));
         }
-        let count = text("", "clip-muted");
+        let count = text("", "ds-muted");
         count.set_xalign(1.0);
         bar.add(&count);
         head.add(&bar);
@@ -133,9 +103,23 @@ impl History {
         empty.set_valign(Align::Center);
         empty.set_vexpand(true);
         class(&empty, "clip-empty");
-        empty.add(&icon("edit-paste-symbolic", 36));
+        let empty_icon = icon("edit-paste-symbolic", 30);
+        empty_icon.set_halign(Align::Center);
+        class(&empty_icon, "clip-empty-icon");
+        empty.add(&empty_icon);
         let hint = gtk::Label::new(None);
         empty.add(&hint);
+        let reset = gtk::Button::with_label(tr("清除筛选", "Clear filters"));
+        class(&reset, "ds-accent");
+        reset.set_halign(Align::Center);
+        let all = tabs[0].1.clone();
+        let entry = search.clone();
+        reset.connect_clicked(move |_| {
+            entry.set_text("");
+            all.set_active(true);
+            all.grab_focus();
+        });
+        empty.add(&reset);
         root.add(&empty);
         // 再次从托盘打开时，show_all 不应把筛掉的条目重新显示出来。
         for area in [scroll.upcast_ref::<gtk::Widget>(), empty.upcast_ref()] {
@@ -159,7 +143,7 @@ impl History {
             // 只有首条匹配记录已经在本机时才复制，绝不跳过它复制另一条或触发下载。
             with_history(|_, rows, core| {
                 if let Some((row, _)) = rows.iter().find(|(_, w)| w.is_visible()) {
-                    if !pending(row.kind) {
+                    if !row.kind.pending() {
                         commands::perform(core, Page::History, Action::Paste(row.id.clone()));
                     }
                 }
@@ -172,6 +156,7 @@ impl History {
             scroll,
             empty,
             hint,
+            reset,
         }
     }
 
@@ -196,10 +181,7 @@ impl History {
         let query = self.search.text().trim().to_lowercase();
         let mut n = 0;
         for (row, widget) in rows {
-            let show = filter.matches(row.kind)
-                && (query.is_empty()
-                    || row.title.to_lowercase().contains(&query)
-                    || row.detail.to_lowercase().contains(&query));
+            let show = filter.includes(row, &query);
             widget.set_visible(show);
             n += usize::from(show);
         }
@@ -207,7 +189,9 @@ impl History {
         self.scroll.set_visible(n != 0);
         self.empty.set_visible(n == 0);
         if n == 0 {
-            self.hint.set_text(if rows.is_empty() {
+            let filtered = filter != Filter::All || !query.is_empty();
+            self.reset.set_visible(filtered);
+            self.hint.set_text(if !filtered {
                 tr("复制后，内容会显示在这里", "Copied items will appear here")
             } else {
                 tr("没有符合条件的记录", "No matching items")
@@ -227,7 +211,7 @@ fn preview(row: &Row, scale: i32) -> gtk::Image {
         image.set_size_request(36, 36);
         return image;
     }
-    let (name, style) = match row.kind {
+    let (name, tint) = match row.kind {
         RowKind::Link => ("web-browser-symbolic", "clip-link"),
         RowKind::Path => ("folder-symbolic", "clip-file"),
         RowKind::Image { .. } => ("image-x-generic-symbolic", "clip-image"),
@@ -236,8 +220,8 @@ fn preview(row: &Row, scale: i32) -> gtk::Image {
     };
     let image = icon(name, 18);
     image.set_valign(Align::Center);
-    class(&image, "clip-icon");
-    class(&image, style);
+    class(&image, "ds-icon");
+    class(&image, tint);
     image
 }
 
@@ -301,7 +285,7 @@ pub(super) fn item(core: &Arc<Core>, row: &Row, scale: i32) -> gtk::Box {
     class(&line, "clip-row");
     let body = gtk::Box::new(Horizontal, 12);
     body.add(&preview(row, scale));
-    let info = gtk::Box::new(Vertical, 3);
+    let info = gtk::Box::new(Vertical, 2);
     let title = text(&row.title, "clip-title");
     if matches!(
         row.kind,
@@ -310,16 +294,18 @@ pub(super) fn item(core: &Arc<Core>, row: &Row, scale: i32) -> gtk::Box {
         title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     }
     info.add(&title);
-    info.add(&text(&row.detail, "clip-muted"));
+    info.add(&text(&row.detail, "ds-muted"));
     body.add(&info);
     let more = more(core, row);
-    if pending(row.kind) {
+    if row.kind.pending() {
         class(&body, "clip-pending");
         body.set_tooltip_text(Some(&row.title));
         line.add(&body);
         if let Some((title, action @ Action::Paste(_))) = row.buttons.first() {
             let download = super::button(core, Page::History, title, action.clone());
             class(&download, "clip-download");
+            download.set_image(Some(&icon("folder-download-symbolic", 16)));
+            download.set_always_show_image(true);
             download.set_valign(Align::Center);
             line.add(&download);
         }

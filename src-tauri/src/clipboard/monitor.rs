@@ -36,7 +36,7 @@ pub struct Monitor {
     /// 回环抑制：最近一次见过/写入的内容指纹
     last_seen: SharedFingerprint,
     device_id_hex: String,
-    device_name: String,
+    device_name: tokio::sync::watch::Receiver<String>,
     /// 平台原生"剪贴板已变化"事件
     change_rx: broadcast::Receiver<()>,
     /// 是否有原生事件源（false 时用 poll 兜底）
@@ -50,7 +50,7 @@ pub fn spawn(
     cmd_rx: mpsc::UnboundedReceiver<ClipCmd>,
     poll_ms: u64,
     device_id_hex: String,
-    device_name: String,
+    device_name: tokio::sync::watch::Receiver<String>,
     last_seen: SharedFingerprint,
     change_rx: broadcast::Receiver<()>,
     native_events: bool,
@@ -161,7 +161,7 @@ fn capture_once(
     item_tx: &ClipEventTx,
     last_seen: &SharedFingerprint,
     device_id_hex: &str,
-    device_name: &str,
+    device_name: &tokio::sync::watch::Receiver<String>,
 ) {
     let captured: Option<Captured> = match backend.capture() {
         Ok(c) => c,
@@ -178,7 +178,7 @@ fn capture_once(
         return;
     }
     mark_seen(last_seen, captured.fingerprint);
-    let item = ClipItem::new_local(captured.content, device_id_hex, device_name);
+    let item = ClipItem::new_local(captured.content, device_id_hex, &device_name.borrow());
     if item_tx.send(item).is_err() {
         log::warn!("核心通道已关闭，捕获丢弃");
     }
@@ -266,6 +266,7 @@ mod tests {
     }
 
     struct Harness {
+        name: tokio::sync::watch::Sender<String>,
         cmd_tx: tokio::sync::mpsc::UnboundedSender<ClipCmd>,
         change_tx: Option<broadcast::Sender<()>>,
         item_rx: mpsc::UnboundedReceiver<ClipItem>,
@@ -290,13 +291,14 @@ mod tests {
                 content: content.clone(),
                 writes: writes.clone(),
             };
+            let (name, name_rx) = tokio::sync::watch::channel("测试".to_string());
             let handle = spawn(
                 Box::new(backend),
                 item_tx,
                 cmd_rx,
                 poll_ms,
                 "aa".into(),
-                "测试".into(),
+                name_rx,
                 last_seen,
                 change_rx,
                 native,
@@ -304,6 +306,7 @@ mod tests {
             // 等监视线程把启动时的那次捕获做完
             std::thread::sleep(Duration::from_millis(80));
             Self {
+                name,
                 cmd_tx,
                 change_tx: Some(change_tx),
                 item_rx,
@@ -354,6 +357,19 @@ mod tests {
             text: s.into(),
             html: None,
         }
+    }
+
+    #[tokio::test]
+    async fn rename_only_affects_future_captures() {
+        let mut h = Harness::start(Some(text("first")), 60_000, Default::default(), true);
+        assert_eq!(h.expect_item().await.origin_name, "测试");
+        h.name.send_replace("新名称".into());
+        h.set_content(text("next"));
+        h.fire();
+        let item = h.expect_item().await;
+        assert_eq!(item.origin_name, "新名称");
+        assert!(matches!(item.content, ClipContent::Text { text, .. } if text == "next"));
+        h.stop();
     }
 
     #[tokio::test]

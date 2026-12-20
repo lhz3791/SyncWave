@@ -75,7 +75,52 @@ pub(crate) enum RowKind {
     Files { pending: bool },
 }
 
+#[cfg(any(target_os = "linux", windows, test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Filter {
+    #[default]
+    All,
+    Text,
+    Link,
+    Image,
+    Files,
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+impl Filter {
+    pub fn tabs() -> [(Self, &'static str); 5] {
+        [
+            (Self::All, tr("全部", "All")),
+            (Self::Text, tr("文本", "Text")),
+            (Self::Link, tr("链接", "Links")),
+            (Self::Image, tr("图片", "Images")),
+            (Self::Files, tr("文件", "Files")),
+        ]
+    }
+
+    pub fn includes(self, row: &Row, query: &str) -> bool {
+        matches!(
+            (self, row.kind),
+            (Self::All, _)
+                | (Self::Text, RowKind::Text | RowKind::Path)
+                | (Self::Link, RowKind::Link)
+                | (Self::Image, RowKind::Image { .. })
+                | (Self::Files, RowKind::Files { .. })
+        ) && (query.is_empty()
+            || row.title.to_lowercase().contains(query)
+            || row.detail.to_lowercase().contains(query))
+    }
+}
+
 impl RowKind {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+    pub fn pending(self) -> bool {
+        matches!(
+            self,
+            Self::Image { pending: true } | Self::Files { pending: true }
+        )
+    }
+
     fn from_payload(payload: &HistoryPayload) -> Self {
         match payload {
             HistoryPayload::Image { pending, .. } => Self::Image { pending: *pending },
@@ -227,12 +272,22 @@ fn devices(core: &Core) -> Vec<Row> {
     if let Some(p) = core.pairing.outgoing.lock().unwrap().as_ref() {
         rows.push(prompt(&p.request_id, &p.peer_name, &p.pin, false));
     }
-    rows.extend(device_rows(
-        &core.peers.all(),
-        &core.registry.all(),
-        &core.conn.online_ids(),
-        now_ms(),
-    ));
+    let mut paired = core.peers.all();
+    let found = core.registry.all();
+    let now = now_ms();
+    // 旧客户端没有名称同步能力，仍可在在线时通过发现刷新显示名，不写入配对表。
+    for peer in &mut paired {
+        if let Some(conn) = core.conn.get(&peer.device_id).filter(|c| !c.ctx.sync_names) {
+            peer.name = found
+                .iter()
+                .find(|d| {
+                    d.device_id == peer.device_id
+                        && now.saturating_sub(d.last_seen_ms) < DISCOVER_FRESH_MS
+                })
+                .map_or_else(|| conn.name.read().clone(), |d| d.name.clone());
+        }
+    }
+    rows.extend(device_rows(&paired, &found, &core.conn.online_ids(), now));
     rows
 }
 
@@ -276,11 +331,11 @@ fn device_rows(
         list.push((!paired, !connected, row));
     };
     for p in paired {
-        let dev = found.iter().find(|d| d.device_id == p.device_id);
+        // 发现记录可能滞后，不能覆盖已配对设备通过加密会话确认的名称。
         add(
             &p.device_id,
-            dev.map_or(&p.name, |d| &d.name),
-            dev.map_or(&p.platform, |d| &d.platform),
+            &p.name,
+            &p.platform,
             true,
             online.contains(&p.device_id),
         );
@@ -328,7 +383,7 @@ async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
         }
         Rename(name) => {
             let name = name.trim();
-            if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
+            if !crate::config::valid_device_name(name) {
                 return Err(AppError::Config(
                     tr(
                         "设备名需为 1 到 32 个可见字符",
@@ -338,8 +393,7 @@ async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
                 ));
             }
             if core.device_name() != name {
-                let s = core.config.update(|s| s.device_name = name.to_owned())?;
-                core.restart_monitor(name, s.poll_interval_ms);
+                core.config.update(|s| s.device_name = name.to_owned())?;
                 crate::core::readvertise(&core)?;
             }
             Ok(tr("设备名已保存", "Device name saved"))
@@ -552,6 +606,28 @@ mod tests {
             };
             assert_eq!(RowKind::from_payload(&payload), kind, "{value}");
         }
+    }
+
+    #[test]
+    fn history_filters_match_preview_and_source_without_changing_download_state() {
+        let mut row = Row {
+            kind: RowKind::Path,
+            id: "sample".into(),
+            title: r"C:\Docs\报告.pdf".into(),
+            detail: "Studio PC".into(),
+            thumb: None,
+            buttons: vec![],
+        };
+        assert_eq!(Filter::tabs().len(), 5);
+        assert!(Filter::Text.includes(&row, "docs"));
+        assert!(Filter::All.includes(&row, "studio"));
+        assert!(!Filter::Files.includes(&row, ""));
+        assert!(!row.kind.pending());
+        row.kind = RowKind::Files { pending: true };
+        assert!(Filter::Files.includes(&row, "报告"));
+        assert!(!Filter::Text.includes(&row, "报告"));
+        assert!(!Filter::All.includes(&row, "other"));
+        assert!(row.kind.pending());
     }
 
     #[test]

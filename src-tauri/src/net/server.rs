@@ -13,7 +13,7 @@ use crate::net::crypto::{
     b64_decode, b64_encode, derive_session_keys, ephemeral_secret, AeadKind,
 };
 use crate::net::protocol::{codec, FrameFlags, PlainMsg};
-use crate::net::session::{run_with_channel, SessionCtx};
+use crate::net::session::{run_with_channel, SessionCtx, DEVICE_NAME_CAP};
 use crate::peers::now_ms;
 use crate::state::Core;
 use x25519_dalek::{PublicKey as XPublicKey, StaticSecret as XSecret};
@@ -82,7 +82,7 @@ pub async fn connect_to_peer(core: Arc<Core>, addr: String) -> AppResult<()> {  
 
     // 会话注册
     let (tx, rx) = PeerConn::new_channel();
-    let ctx = Arc::new(SessionCtx::new());
+    let ctx = Arc::new(SessionCtx::from_caps(&caps));
     let record_id = device_id.clone();
     let conn = PeerConn::wrap(
         device_id,
@@ -298,7 +298,7 @@ async fn handle_incoming(core: Arc<Core>, socket: TcpStream) -> AppResult<()> {
             keys.kind = AeadKind::negotiate(&caps);
 
             let (tx, rx) = PeerConn::new_channel();
-            let ctx = Arc::new(SessionCtx::new());
+            let ctx = Arc::new(SessionCtx::from_caps(&caps));
             let device_id_for_record = device_id.clone();
             let conn = PeerConn::wrap(
                 device_id,
@@ -427,6 +427,8 @@ fn build_hello(core: &Arc<Core>, prefix: &[u8]) -> (XSecret, PlainMsg) {
         .identity
         .sign(&signed_material(prefix, &eph_pub, ts));
 
+    let mut caps = AeadKind::our_caps();
+    caps.push(DEVICE_NAME_CAP.into());
     let msg = if prefix == b"ds-hello1" {
         PlainMsg::Hello {
             device_id: core.device_id_hex(),
@@ -435,7 +437,7 @@ fn build_hello(core: &Arc<Core>, prefix: &[u8]) -> (XSecret, PlainMsg) {
             ed_pk: b64_encode(&core.identity.ed_public_bytes()),
             eph_pk: b64_encode(&eph_pub),
             port: core.port(),
-            caps: AeadKind::our_caps(),
+            caps,
             ts_ms: ts,
             sig: b64_encode(&sig),
         }
@@ -447,7 +449,7 @@ fn build_hello(core: &Arc<Core>, prefix: &[u8]) -> (XSecret, PlainMsg) {
             ed_pk: b64_encode(&core.identity.ed_public_bytes()),
             eph_pk: b64_encode(&eph_pub),
             port: core.port(),
-            caps: AeadKind::our_caps(),
+            caps,
             ts_ms: ts,
             sig: b64_encode(&sig),
         }
@@ -529,7 +531,7 @@ mod tests {
 
     #[test]
     fn hello_caps_is_not_part_of_signature() {
-        // caps 只做性能协商、不进签名材料：这是老版本互通的前提
+        // caps 只做能力协商、不进签名材料：这是老版本互通的前提
         // （老版本的签名材料也不含 caps，双方对同一 prefix||eph||ts 验签必须成功）。
         // 若未来把 caps 加进 signed_material，本测试会失败提醒你重新评估兼容性
         let (sk, id, pk_b64) = keypair();
@@ -660,6 +662,60 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "{msg}");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    #[tokio::test]
+    async fn paired_names_sync_on_connect_and_rename_without_clipboard_traffic() {
+        use crate::commands::{self, Action};
+        use crate::native::Page;
+
+        let a_dir = tempfile::tempdir().unwrap();
+        let b_dir = tempfile::tempdir().unwrap();
+        let a = core_in(a_dir.path(), "A");
+        let b = core_in(b_dir.path(), "B");
+        pair_each_other(&a, &b);
+        let aid = a.device_id_hex();
+        let bid = b.device_id_hex();
+        let original = a.peers.get(&bid).unwrap();
+        a.set_sync(false);
+        b.config.update(|s| s.device_name = "离线改名".into()).unwrap();
+
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = b.clone();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            handle_incoming(server, socket).await.unwrap();
+        });
+        tokio::spawn(connect_to_peer(a.clone(), address.to_string()));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        wait_until(deadline, || a.peers.get(&bid).unwrap().name == "离线改名", "重连未同步名称").await;
+        let conn = a.conn.get(&bid).unwrap();
+        assert!(conn.ctx.sync_names);
+        commands::perform(&a, Page::Settings, Action::Rename("  Desk  ".into()));
+        commands::perform(&b, Page::Settings, Action::Rename("工作站".into()));
+        wait_until(deadline, || {
+            a.peers.get(&bid).unwrap().name == "工作站" && b.peers.get(&aid).unwrap().name == "Desk"
+        }, "在线改名未双向同步").await;
+        assert_eq!(a.conn.get(&bid).unwrap().conn_id, conn.conn_id);
+        assert_eq!(conn.name.read().as_str(), "工作站");
+        assert!(a.history.list().is_empty() && b.history.list().is_empty());
+
+        // 过期的发现结果不能遮住已确认的名称，断开和重新加载后仍应保留。
+        a.registry.upsert(DiscoveredDevice {
+            device_id: bid.clone(), name: "B".into(), platform: "linux".into(),
+            fingerprint: original.fingerprint.clone(), addr: address.to_string(),
+            alt_addrs: vec![], via: "mdns".into(), last_seen_ms: now_ms(),
+        });
+        assert_eq!(commands::rows(&a, Page::Settings)[0].title, "工作站");
+        conn.kill();
+        wait_until(deadline, || a.conn.get(&bid).is_none(), "会话没有结束").await;
+        assert_eq!(commands::rows(&a, Page::Settings)[0].title, "工作站");
+        let saved = crate::peers::PeerStore::load(a_dir.path()).unwrap().get(&bid).unwrap();
+        assert_eq!(saved.name, "工作站");
+        assert_eq!(saved.ed_pk, original.ed_pk);
+        assert_eq!(saved.paired_at_ms, original.paired_at_ms);
+        assert!(saved.last_addrs.contains(&address.to_string()));
     }
 
     /// 覆盖拉取传输全链路。关键回归断点是「传输期间并发控制消息仍能被对端处理」：
@@ -943,6 +999,9 @@ mod tests {
             "服务端未在 5s 内以 chacha 建立会话",
         )
         .await;
+
+        assert!(!server_core.conn.get(&client_id).unwrap().ctx.sync_names);
+        assert!(!SessionCtx::from_caps(&AeadKind::our_caps()).sync_names);
 
         // 真正跑一条加密消息：能到就说明双向密钥与帧格式都与旧版一致
         let text = "来自旧版本客户端的消息";

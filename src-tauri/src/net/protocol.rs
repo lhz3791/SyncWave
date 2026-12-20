@@ -53,9 +53,9 @@ pub enum PlainMsg {
         /// 本机监听端口（对端据此记住可重连地址；老版本不发送则按 0 处理）
         #[serde(default)]
         port: u16,
-        /// 本端支持的会话 AEAD 算法标签（见 crypto::AeadKind）。
+        /// 本端支持的会话能力，包括 AEAD 算法标签（见 crypto::AeadKind）。
         /// 老版本不带此字段 = 只支持 chacha20poly1305。
-        /// 不进签名材料：这是性能协商而非安全协商，篡改只会降速
+        /// 沿用旧版签名材料，不能将能力标签作为身份凭据。
         #[serde(default)]
         caps: Vec<String>,
         ts_ms: u64,
@@ -176,6 +176,8 @@ pub struct FileMeta {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Msg {
+    /// 可选扩展，仅在对端声明支持时发送，不含可由发送者指定的设备 ID。
+    DeviceName { name: String },
     /// 文本剪贴板（即时推送）
     ClipText {
         head: ClipHead,

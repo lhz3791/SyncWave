@@ -58,6 +58,7 @@ struct PeerFile {
 /// 线程安全的配对设备表
 pub struct PeerStore {
     path: PathBuf,
+    persist_lock: std::sync::Mutex<()>,
     peers: RwLock<HashMap<String, PairedPeer>>, // key: device_id hex
 }
 
@@ -73,6 +74,7 @@ impl PeerStore {
         };
         Ok(Self {
             path,
+            persist_lock: Default::default(),
             peers: RwLock::new(peers),
         })
     }
@@ -139,7 +141,24 @@ impl PeerStore {
         }
     }
 
+    /// 只更新仍在配对表中的当前会话，不用旧快照覆盖新地址或恢复已解除的配对。
+    pub(crate) fn remember_name(&self, conn: &crate::net::connman::PeerConn, name: &str) -> bool {
+        let mut guard = self.peers.write().unwrap();
+        let Some(peer) = guard.get_mut(&conn.device_id) else { return false };
+        if !conn.is_alive() || peer.name == name {
+            return false;
+        }
+        peer.name = name.to_owned();
+        drop(guard);
+        if let Err(e) = self.persist() {
+            log::warn!("保存设备名称失败: {e}");
+        }
+        true
+    }
+
     fn persist(&self) -> AppResult<()> {
+        // 多个会话可能同时保存地址和名称，串行生成快照并替换同一个临时文件。
+        let _lock = self.persist_lock.lock().unwrap();
         let f = PeerFile {
             version: 1,
             peers: self.peers.read().unwrap().values().cloned().collect(),

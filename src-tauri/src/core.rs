@@ -92,7 +92,7 @@ pub fn start(
     } else {
         log::warn!("未拿到系统剪贴板通知，退化为 {}ms 轮询", settings.poll_interval_ms);
     }
-    core.restart_monitor(&settings.device_name, settings.poll_interval_ms);
+    core.restart_monitor(settings.poll_interval_ms);
     let clip_rx = core.take_clip_rx().expect("clip rx 只取一次");
 
     // 发现：常驻的只有「注册自己」（应答别人查询，几乎零开销）。

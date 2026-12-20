@@ -13,11 +13,14 @@ use crate::net::protocol::codec::parse_binary_owned;
 use crate::net::protocol::{codec, FrameFlags, Msg};
 use crate::state::Core;
 
+pub(crate) const DEVICE_NAME_CAP: &str = "device-name-v1";
+
 /// 会话内二进制传输路由表
 pub struct SessionCtx {
     pub inbound: Mutex<HashMap<String, mpsc::Sender<XferFrame>>>,
     /// 握手协商出的会话 AEAD（观测/日志用；握手完成前为 None）
     aead: Mutex<Option<AeadKind>>,
+    pub(crate) sync_names: bool,
 }
 
 #[derive(Debug)]
@@ -29,7 +32,12 @@ pub enum XferFrame {
 
 impl SessionCtx {
     pub fn new() -> Self {
+        Self::from_caps(&[])
+    }
+
+    pub(crate) fn from_caps(caps: &[String]) -> Self {
         Self {
+            sync_names: caps.iter().any(|cap| cap == DEVICE_NAME_CAP),
             inbound: Mutex::new(HashMap::new()),
             aead: Mutex::new(None),
         }
@@ -73,8 +81,15 @@ pub async fn run_with_channel(
     let mut closed_rx = conn.closed.subscribe();
     let (send_keys, mut recv_keys) = keys.split();
 
-    // 写线程
-    let writer = tokio::spawn(writer_task(wr, send_keys, rx));
+    // 新连接先同步当前值（包括离线期间的改名），之后只响应实际变更。
+    // 旧版无法解析新增的控制消息，未声明能力时不订阅。
+    let names = ctx.sync_names.then(|| {
+        let mut names = core.config.watch_device_name();
+        names.mark_changed();
+        names
+    });
+    let writer = tokio::spawn(writer_task(wr, send_keys, rx, names));
+    core.emit_devices();
 
     // 心跳线程
     {
@@ -169,11 +184,21 @@ async fn writer_task(
     wr: OwnedWriteHalf,
     mut keys: crate::net::crypto::SendHalf,
     mut rx: mpsc::Receiver<Outbound>,
+    mut names: Option<tokio::sync::watch::Receiver<String>>,
 ) {
     let mut buf = BufWriter::with_capacity(64 * 1024, wr);
     loop {
-        let out = tokio::select! {
-            o = rx.recv() => match o { Some(o) => o, None => break },
+        let out = if let Some(names) = &mut names {
+            tokio::select! {
+                result = names.changed() => {
+                    if result.is_err() { break; }
+                    let name = names.borrow_and_update().clone();
+                    Outbound::Control(Msg::DeviceName { name })
+                }
+                o = rx.recv() => match o { Some(o) => o, None => break },
+            }
+        } else {
+            match rx.recv().await { Some(o) => o, None => break }
         };
         let r = match out {
             Outbound::Control(m) => match serde_json::to_vec(&m) {
@@ -213,6 +238,17 @@ async fn writer_task(
     let _ = buf.shutdown().await;
 }
 
+fn update_peer_name(core: &Core, conn: &PeerConn, name: &str) {
+    let name = name.trim();
+    if !crate::config::valid_device_name(name) || !conn.is_alive() {
+        return;
+    }
+    *conn.name.write() = name.to_owned();
+    if core.peers.remember_name(conn, name) {
+        core.emit_devices();
+    }
+}
+
 /// 返回 false 表示应结束会话
 async fn dispatch_control(
     core: &Arc<Core>,
@@ -221,6 +257,12 @@ async fn dispatch_control(
     msg: Msg,
 ) -> bool {
     match msg {
+        Msg::DeviceName { name } => {
+            if ctx.sync_names {
+                update_peer_name(core, conn, &name);
+            }
+            true
+        }
         Msg::Ping { ts_ms } => {
             conn.touch_pong();
             let _ = conn.send_control(Msg::Pong { ts_ms }).await;
