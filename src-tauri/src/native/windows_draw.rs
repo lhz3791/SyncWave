@@ -1,9 +1,10 @@
 //! Retained GDI surface. Only a data or UI change redraws the layout; exposing a
 //! window just copies pixels. Native edit and button HWNDs keep focus and input.
 use super::*;
+use std::{cell::RefCell, collections::HashMap};
 use windows_sys::Win32::UI::{
     Controls::WM_MOUSELEAVE,
-    Input::KeyboardAndMouse::{GetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
+    Input::KeyboardAndMouse::{GetCapture, GetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT},
 };
 
 const SURFACE: *const u16 = w!("SyncWave.Surface");
@@ -30,7 +31,6 @@ pub(super) struct Theme {
     pub muted: u32,
     pub accent: u32,
     pub soft: u32,
-    pub switch_on: u32,
     pub off: u32,
     pub dark: bool,
 }
@@ -39,14 +39,13 @@ impl Theme {
     pub fn new(dark: bool) -> Self {
         let pick = |light, night| if dark { night } else { light };
         Self {
-            bg: pick(0xffffff, 0x1b1d1f),
-            edge: pick(0xe5e7e7, 0x353839),
-            text: pick(0x282d30, 0xefefef),
-            muted: pick(0x63696c, 0xb2b6b8),
-            accent: pick(0x006c5a, 0x72dcc6),
-            soft: pick(0xdaf6ef, 0x193d3c),
-            switch_on: pick(0x00846c, 0x1fb196),
-            off: pick(0xb8c1c7, 0x58636d),
+            bg: pick(0xffffff, 0x1c1c1c),
+            edge: pick(0xe5e5e5, 0x383838),
+            text: pick(0x262626, 0xefefef),
+            muted: pick(0x666666, 0xb4b4b4),
+            accent: pick(0x202020, 0xf2f2f2),
+            soft: pick(0xf0f0f0, 0x303030),
+            off: pick(0xbcbcbc, 0x666666),
             dark,
         }
     }
@@ -55,7 +54,7 @@ impl Theme {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Area(pub i32, pub i32, pub i32, pub i32);
 impl Area {
-    fn pixels(self) -> RECT {
+    pub(super) fn pixels(self) -> RECT {
         let Self(x, y, w, h) = self;
         RECT {
             left: px(x),
@@ -81,9 +80,9 @@ impl Area {
 pub(super) struct Canvas {
     dc: HDC,
     bitmap: HBITMAP,
-    pub body: HFONT,
-    pub small: HFONT,
-    pub bold: HFONT,
+    masks: RefCell<HashMap<&'static [u8], image::GrayImage>>,
+    pub font: HFONT,
+    caption: HFONT,
     pub t: Theme,
 }
 
@@ -103,14 +102,16 @@ impl Canvas {
         SelectObject(dc, GetStockObject(DC_PEN));
         SelectObject(dc, GetStockObject(DC_BRUSH));
         SetBkMode(dc, TRANSPARENT as i32);
+        let font = ui_font(14);
+        SelectObject(dc, font);
         let t = Theme::new(dark_mode());
         let canvas = Self {
             dc,
             bitmap,
             t,
-            body: ui_font(15, 400),
-            small: ui_font(13, 400),
-            bold: ui_font(15, 600),
+            masks: RefCell::default(),
+            font,
+            caption: ui_font(13),
         };
         canvas.apply_theme(hwnd);
         canvas.rect(Area(0, 0, width, height), t.bg);
@@ -141,11 +142,11 @@ impl Canvas {
             FillRect(self.dc, &a.pixels(), GetStockObject(DC_BRUSH));
         }
     }
-    pub fn round(&self, a: Area, r: i32, color: u32, edge: u32) {
+    pub fn round(&self, a: Area, r: i32, color: u32) {
         let b = a.pixels();
         unsafe {
             SetDCBrushColor(self.dc, rgb(color));
-            SetDCPenColor(self.dc, rgb(edge));
+            SetDCPenColor(self.dc, rgb(color));
             RoundRect(
                 self.dc,
                 b.left,
@@ -157,18 +158,16 @@ impl Canvas {
             );
         }
     }
-    pub fn measure(&self, text: &str, font: HFONT) -> i32 {
+    pub fn measure(&self, text: &str) -> i32 {
         let mut size: SIZE = unsafe { zeroed() };
         let buf = wide(text);
         unsafe {
-            SelectObject(self.dc, font);
             GetTextExtentPoint32W(self.dc, buf.as_ptr(), buf.len() as i32 - 1, &mut size);
         }
         (size.cx * 96 + px(96) - 1) / px(96)
     }
-    pub fn text(&self, a: Area, s: &str, font: HFONT, color: u32, flags: u32) {
+    pub fn text(&self, a: Area, s: &str, color: u32, flags: u32) {
         unsafe {
-            SelectObject(self.dc, font);
             SetTextColor(self.dc, rgb(color));
             DrawTextW(
                 self.dc,
@@ -179,21 +178,78 @@ impl Canvas {
             );
         }
     }
-    pub fn symbol(&self, area: Area, bytes: &[u8], color: u32) {
-        let edge = px(crate::native::SYMBOL_SIZE) as u32;
-        let mut image = image::load_from_memory(bytes)
-            .expect("settings symbol")
-            .resize_exact(edge, edge, image::imageops::FilterType::Triangle)
-            .into_rgba8();
-        let [_, r, g, b] = color.to_be_bytes();
-        for pixel in image.pixels_mut() {
-            pixel.0[..3].copy_from_slice(&[r, g, b]);
+    pub fn caption(&self, a: Area, s: &str) {
+        unsafe {
+            let old = SelectObject(self.dc, self.caption);
+            self.text(a, s, self.t.muted, DT_RIGHT);
+            SelectObject(self.dc, old);
         }
-        self.image(area, &image, self.t.bg);
+    }
+
+    // A canvas lives at a single DPI. Cache only alpha so a theme change can
+    // recolor the same mask without decoding another PNG for every history row.
+    pub fn symbol(&self, area: Area, bytes: &'static [u8], color: u32) {
+        self.symbol_on(area, bytes, color, self.t.bg);
+    }
+
+    pub fn more(&self, area: Area) {
+        self.symbol_on(
+            area,
+            include_bytes!("symbols/more.png"),
+            self.t.muted,
+            self.t.soft,
+        );
+    }
+
+    fn symbol_on(&self, area: Area, bytes: &'static [u8], color: u32, bg: u32) {
+        let mut masks = self.masks.borrow_mut();
+        let alpha = masks.entry(bytes).or_insert_with(|| {
+            let edge = px(crate::native::SYMBOL_SIZE) as u32;
+            let src = image::load_from_memory(bytes)
+                .expect("embedded symbol")
+                .into_rgba8();
+            let mask = image::GrayImage::from_fn(src.width(), src.height(), |x, y| {
+                image::Luma([src.get_pixel(x, y)[3]])
+            });
+            image::imageops::resize(&mask, edge, edge, image::imageops::FilterType::Lanczos3)
+        });
+        let [_, r, g, b] = color.to_be_bytes();
+        let icon = image::RgbaImage::from_fn(alpha.width(), alpha.height(), |x, y| {
+            image::Rgba([r, g, b, alpha.get_pixel(x, y)[0]])
+        });
+        self.blit(area, icon, bg);
+    }
+
+    // Composite the knob into the track before painting. Its bounding box
+    // otherwise covers the antialiased pixels outside the rounded ends.
+    pub fn pill(&self, area: Area, color: u32, knob: Option<(bool, u32)>) {
+        let (w, h) = (px(area.2) as u32, px(area.3) as u32);
+        let radius = w.min(h) as f32 * 0.5;
+        let [_, r, g, b] = color.to_be_bytes();
+        let image = image::RgbaImage::from_fn(w, h, |x, y| {
+            let x = x as f32 + 0.5;
+            let y = y as f32 + 0.5;
+            let dy = (radius - y.min(h as f32 - y)).max(0.0);
+            let coverage = |dx: f32, r: f32| (r + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+            let dx = (radius - x.min(w as f32 - x)).max(0.0);
+            let mut pixel = image::Rgba([r, g, b, (coverage(dx, radius) * 255.0).round() as u8]);
+            if let Some((on, fill)) = knob {
+                let cx = if on { w as f32 - radius } else { radius };
+                let a = coverage(x - cx, radius * 7.0 / 9.0);
+                for (dst, src) in pixel.0[..3].iter_mut().zip(&fill.to_be_bytes()[1..]) {
+                    *dst = (*dst as f32 * (1.0 - a) + *src as f32 * a).round() as u8;
+                }
+            }
+            pixel
+        });
+        self.blit(area, image, self.t.bg);
     }
 
     pub fn image(&self, a: Area, image: &image::RgbaImage, bg: u32) {
-        let mut pixels = image.clone();
+        self.blit(a, image.clone(), bg);
+    }
+
+    fn blit(&self, a: Area, mut pixels: image::RgbaImage, bg: u32) {
         for p in pixels.pixels_mut() {
             let alpha = p[3] as u32;
             for i in 0..3 {
@@ -227,89 +283,24 @@ impl Canvas {
         }
     }
 
-    // Small line icons use the same geometry on every Windows version, without
-    // depending on a particular icon font or the system's emoji fallback.
     pub fn icon(&self, x: i32, y: i32, glyph: Icon, color: u32) {
-        let dc = self.dc;
-        unsafe {
-            let pen = CreatePen(PS_SOLID, px(1).max(1), rgb(color));
-            let previous = SelectObject(dc, pen);
-            let brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-            let line = |points: &[(i32, i32)]| {
-                MoveToEx(dc, px(x + points[0].0), px(y + points[0].1), null_mut());
-                for (dx, dy) in &points[1..] {
-                    LineTo(dc, px(x + dx), px(y + dy));
-                }
-            };
-            let box_ = |l, t, r, b| {
-                RoundRect(dc, px(x + l), px(y + t), px(x + r), px(y + b), px(4), px(4));
-            };
-            let circle = |cx, cy, r| {
-                Ellipse(
-                    dc,
-                    px(x + cx - r),
-                    px(y + cy - r),
-                    px(x + cx + r),
-                    px(y + cy + r),
-                );
-            };
-            use Icon::*;
-            match glyph {
-                Chevron => line(&[(5, 8), (10, 13), (15, 8)]),
-                Power => {
-                    line(&[(10, 2), (10, 10)]);
-                    line(&[
-                        (6, 5),
-                        (3, 8),
-                        (3, 13),
-                        (6, 16),
-                        (10, 17),
-                        (14, 16),
-                        (17, 13),
-                        (17, 8),
-                        (14, 5),
-                    ]);
-                }
-                Check => line(&[(2, 10), (8, 16), (18, 4)]),
-                Close => {
-                    line(&[(4, 4), (16, 16)]);
-                    line(&[(16, 4), (4, 16)]);
-                }
-                Search => {
-                    circle(8, 8, 6);
-                    line(&[(12, 12), (18, 18)]);
-                }
-                Folder => line(&[(1, 16), (1, 4), (8, 4), (10, 6), (18, 6), (18, 16), (1, 16)]),
-                File => {
-                    box_(3, 1, 17, 19);
-                    line(&[(6, 6), (14, 6)]);
-                    line(&[(6, 10), (14, 10)]);
-                    line(&[(6, 14), (11, 14)]);
-                }
-                Text => {
-                    for dy in [4, 8, 12, 16] {
-                        line(&[(2, dy), (if dy == 16 { 12 } else { 18 }, dy)]);
-                    }
-                }
-                Link => {
-                    circle(10, 10, 9);
-                    line(&[(6, 14), (9, 8), (14, 6), (11, 12), (6, 14)]);
-                }
-                Image => {
-                    box_(1, 2, 19, 18);
-                    circle(6, 7, 2);
-                    line(&[(2, 16), (11, 8), (17, 14)]);
-                }
-                More => {
-                    for dx in [4, 10, 16] {
-                        self.round(Area(x + dx - 1, y + 9, 3, 3), 2, color, color);
-                    }
-                }
-            }
-            SelectObject(dc, brush);
-            SelectObject(dc, previous);
-            DeleteObject(pen);
-        }
+        self.icon_on(x, y, glyph, color, self.t.bg);
+    }
+
+    pub fn icon_on(&self, x: i32, y: i32, glyph: Icon, color: u32, bg: u32) {
+        let bytes: &'static [u8] = match glyph {
+            Icon::Chevron => include_bytes!("symbols/chevron.png"),
+            Icon::Check => include_bytes!("symbols/check.png"),
+            Icon::Power => include_bytes!("symbols/power.png"),
+            Icon::Close => include_bytes!("symbols/close.png"),
+            Icon::Search => include_bytes!("symbols/search.png"),
+            Icon::Folder => include_bytes!("symbols/folder.png"),
+            Icon::File => include_bytes!("symbols/file.png"),
+            Icon::Text => include_bytes!("symbols/text.png"),
+            Icon::Link => include_bytes!("symbols/link.png"),
+            Icon::Image => include_bytes!("symbols/image.png"),
+        };
+        self.symbol_on(Area(x, y, 20, 20), bytes, color, bg);
     }
 }
 
@@ -324,15 +315,17 @@ pub(super) enum Icon {
     Text,
     Link,
     Image,
-    More,
 }
 
 impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {
             DeleteDC(self.dc);
-            for object in [self.bitmap, self.body, self.small, self.bold] {
-                DeleteObject(object);
+            DeleteObject(self.bitmap);
+            for font in [self.font, self.caption] {
+                if font != GetStockObject(DEFAULT_GUI_FONT) {
+                    DeleteObject(font);
+                }
             }
         }
     }
@@ -351,7 +344,7 @@ pub(super) unsafe fn edit_color(hwnd: HWND, dc: HDC) -> LRESULT {
     GetStockObject(DC_BRUSH) as _
 }
 
-pub(super) unsafe fn paint(hwnd: HWND, parent: HWND) {
+pub(super) unsafe fn paint(hwnd: HWND, parent: HWND, highlight: bool) {
     let mut ps = zeroed();
     let dc = BeginPaint(hwnd, &mut ps);
     let src = GetPropW(parent, SURFACE);
@@ -364,22 +357,92 @@ pub(super) unsafe fn paint(hwnd: HWND, parent: HWND) {
         BitBlt(
             dc, 0, 0, r.right, r.bottom, src, origin.x, origin.y, SRCCOPY,
         );
-        if hwnd != parent && (GetFocus() == hwnd || !GetPropW(hwnd, HOT).is_null()) {
-            let old_pen = SelectObject(dc, GetStockObject(DC_PEN));
-            let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-            let theme = Theme::new(!GetPropW(parent, DARK).is_null());
-            let edge = if GetFocus() == hwnd {
-                theme.accent
-            } else {
-                theme.switch_on
-            };
-            SetDCPenColor(dc, rgb(edge));
-            RoundRect(dc, 0, 0, r.right, r.bottom, px(15), px(15));
-            SelectObject(dc, old_pen);
-            SelectObject(dc, old_brush);
+        if highlight {
+            // Tint a rounded portion of the retained image, keeping the native
+            // button and the cached text and icons intact.
+            let saved = SaveDC(dc);
+            let region = CreateRoundRectRgn(0, 0, r.right + 1, r.bottom + 1, px(16), px(16));
+            if saved != 0 && !region.is_null() {
+                ExtSelectClipRgn(dc, region, RGN_AND);
+                let tint = if GetPropW(parent, DARK).is_null() {
+                    BLACK_BRUSH
+                } else {
+                    WHITE_BRUSH
+                };
+                FillRect(dc, &r, GetStockObject(tint));
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: if GetCapture() == hwnd {
+                        210
+                    } else if GetFocus() == hwnd {
+                        225
+                    } else {
+                        236
+                    },
+                    AlphaFormat: 0,
+                };
+                if GdiAlphaBlend(
+                    dc, 0, 0, r.right, r.bottom, src, origin.x, origin.y, r.right, r.bottom, blend,
+                ) == 0
+                {
+                    BitBlt(
+                        dc, 0, 0, r.right, r.bottom, src, origin.x, origin.y, SRCCOPY,
+                    );
+                }
+            }
+            if saved != 0 {
+                RestoreDC(dc, saved);
+            }
+            if !region.is_null() {
+                DeleteObject(region);
+            }
         }
     }
     EndPaint(hwnd, &ps);
+}
+
+// Keep the native scrollbar's range and accessibility API. Paint the same
+// cached surface as the rest of the panel, without the system arrow buttons.
+pub(super) unsafe extern "system" fn scrollbar_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            paint(hwnd, GetParent(hwnd), false);
+            return 0;
+        }
+        // The stock control also draws directly during hover and capture
+        // changes, outside WM_PAINT. Panel::message handles the pointer.
+        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP => {
+            return 0
+        }
+        WM_CAPTURECHANGED => {
+            InvalidateRect(hwnd, null(), 0);
+            return 0;
+        }
+        WM_ERASEBKGND => return 1,
+        WM_NCDESTROY => {
+            RemoveWindowSubclass(hwnd, Some(scrollbar_proc), id);
+        }
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
+}
+
+pub(super) unsafe fn track_leave(hwnd: HWND) -> bool {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as _,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    TrackMouseEvent(&mut track) != 0
 }
 
 // Native buttons retain keyboard, screen reader and click behavior. Only their
@@ -390,11 +453,13 @@ pub(super) unsafe extern "system" fn button_proc(
     wp: WPARAM,
     lp: LPARAM,
     id: usize,
-    _: usize,
+    row_body: usize,
 ) -> LRESULT {
     match msg {
         WM_PAINT => {
-            paint(hwnd, GetParent(hwnd));
+            // The row body shares the highlight painted behind its actions.
+            let highlight = row_body == 0 && (GetFocus() == hwnd || !GetPropW(hwnd, HOT).is_null());
+            paint(hwnd, GetParent(hwnd), highlight);
             return 0;
         }
         WM_ERASEBKGND => return 1,
@@ -403,13 +468,7 @@ pub(super) unsafe extern "system" fn button_proc(
             return 1;
         }
         WM_MOUSEMOVE if GetPropW(hwnd, HOT).is_null() => {
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as _,
-                dwFlags: TME_LEAVE,
-                hwndTrack: hwnd,
-                dwHoverTime: 0,
-            };
-            if TrackMouseEvent(&mut track) != 0 {
+            if track_leave(hwnd) {
                 SetPropW(hwnd, HOT, 1usize as _);
                 InvalidateRect(hwnd, null(), 0);
             }
@@ -418,7 +477,11 @@ pub(super) unsafe extern "system" fn button_proc(
             RemovePropW(hwnd, HOT);
             InvalidateRect(hwnd, null(), 0);
         }
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_CAPTURECHANGED => {
+            InvalidateRect(hwnd, null(), 0);
+        }
         WM_SETFOCUS | WM_KILLFOCUS => {
+            PostMessageW(GetParent(hwnd), ROW_FOCUS, 0, 0);
             InvalidateRect(hwnd, null(), 0);
         }
         WM_NCDESTROY => {

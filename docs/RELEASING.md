@@ -36,8 +36,10 @@ python3 scripts/release.py keygen "$HOME/.config/syncwave-release/signing.pem"
    cargo test --locked --manifest-path src-tauri/Cargo.toml openssl_publisher -- --ignored
    ```
 
-2. Linux 打包机安装 `rpm`、`rpm2cpio`、`cpio`、`dpkg-dev` 后执行 `scripts/package-linux.sh all && scripts/test-linux-packages.sh`。正式清单必须包含 `syncwave_X.Y.Z_amd64.deb`、`syncwave-X.Y.Z-1.x86_64.rpm`、Windows 安装版和便携版、至少一个 macOS DMG。RPM 的 Release 固定为 `1`，需要修复时提升应用版本，切勿覆盖旧包。在 Fedora 上验证 `dnf install ./syncwave-X.Y.Z-1.x86_64.rpm`、`rpm -V syncwave`、托盘和窗口。清单签名不能替代发行版的 RPM GPG 签名。
+2. Linux 打包机安装 `rpm`、`rpm2cpio`、`cpio`、`dpkg-dev` 后执行 `scripts/package-linux.sh all && scripts/test-linux-packages.sh`。正式清单必须包含 `syncwave_X.Y.Z_amd64.deb`、`syncwave-X.Y.Z-1.x86_64.rpm`、Windows 安装版和便携版。默认还须包含至少一个 macOS DMG。RPM 的 Release 固定为 `1`，需要修复时提升应用版本，切勿覆盖旧包。在 Fedora 上验证 `dnf install ./syncwave-X.Y.Z-1.x86_64.rpm`、`rpm -V syncwave`、托盘和窗口。清单签名不能替代发行版的 RPM GPG 签名。
 3. 仅对经过审查的提交创建同名 `vX.Y.Z` 标签。推送标签会触发 `.github/workflows/build.yml`。工作流从本次任务的产物构建独立目录，拒绝缺包、未知文件、标签不一致或公私钥不匹配。签名失败不生成草稿。手动运行工作流只构建，不签名、不发布。
+
+   若明确只发布 Windows 和 Linux，在推送前将仓库 Actions 变量 `SYNCWAVE_SKIP_MACOS_SHA` 设置为该提交的完整 SHA，工作流仅对这一提交跳过 macOS。签名时仍要求四个 x64 包齐全，并拒绝混入 DMG。工作流完成后删除该变量。发布说明和下载页应注明 macOS 可用的上一版。
 4. `release` 环境审批后，工作流生成 `update.json` 和 `SHA256SUMS`，通过 GitHub CLI 创建 **Draft**。核对架构、版本、许可材料和发布说明；在干净目录下载文件，执行 `sha256sum -c SHA256SUMS`。检查三平台的托盘、设置、配对、剪贴板、文件传输、取消安装、安装权限以及旧配置保留情况。若需更换已签名产物，重新构建和签名，不能原地修改文件。
 5. 审核通过后将草稿发布为正式版，并设为 Latest。客户端只从 `https://github.com/<owner>/<repo>/releases/latest/download/update.json` 获取清单，草稿和预发布版本不在渠道内。用上一版已绑定同一公钥的客户端实测。第一版需要手动安装。出现问题时用更高版本号发布修复，不要重用原标签或降级。
 

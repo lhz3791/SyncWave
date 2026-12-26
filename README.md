@@ -1,13 +1,13 @@
 <div align="center">
   <img src="src-tauri/icons/128x128.png" width="84" height="84" alt="SyncWave" />
   <h1>SyncWave</h1>
-  <p><strong>Copy here. Paste anywhere.</strong><br />A native shared clipboard for Windows, Linux, and macOS.</p>
+  <p><strong>Copy here. Paste anywhere.</strong><br />Sync text and screenshots across computers. Download files on demand.</p>
   <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
   <p>
-    <a href="https://github.com/lhz3791/SyncWave/releases/latest"><img src="https://img.shields.io/github/v/release/lhz3791/SyncWave?style=flat-square&color=2563eb&label=Release" alt="Latest release" /></a>
+    <a href="https://github.com/lhz3791/SyncWave/releases/latest"><img src="https://img.shields.io/github/v/release/lhz3791/SyncWave?style=flat-square&color=525252&label=Release" alt="Latest release" /></a>
     <a href="https://github.com/lhz3791/SyncWave/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/lhz3791/SyncWave/build.yml?branch=main&style=flat-square&label=CI" alt="CI" /></a>
-    <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-475569?style=flat-square" alt="Platforms" />
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="MIT license" /></a>
+    <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-525252?style=flat-square" alt="Platforms" />
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-525252?style=flat-square" alt="MIT license" /></a>
   </p>
   <p>
     <a href="#download">Download</a> · <a href="#quick-start">Quick start</a> ·
@@ -16,10 +16,9 @@
   </p>
 </div>
 
-<br />
-
 <p align="center">
-  <img src="design/preview-light.png" width="352" alt="SyncWave tray menu on Linux with sample data" />
+  <img src="design/preview-light.png" width="344" alt="Light panel in English with row actions on hover" />
+  <img src="design/preview-dark.png" width="344" alt="Dark panel in Chinese with a cloud marking a pending file" />
 </p>
 
 ## Why SyncWave?
@@ -32,33 +31,37 @@ Take a screenshot on your laptop and paste it into a chat on your desktop. Copy 
 
 ## Download
 
-Choose a package from **[GitHub Releases](https://github.com/lhz3791/SyncWave/releases/latest)**. Run the Linux command in the directory containing your download.
+**[v0.1.5 for Windows and Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.5)** · [What changed](./CHANGELOG.md)
+
+On Linux, run the install command from your download directory.
 
 | Platform | Package | Install |
 | --- | --- | --- |
-| Debian / Ubuntu · x64 | `syncwave_*_amd64.deb` | `sudo apt install ./syncwave_*_amd64.deb` |
-| Fedora · x64 | `syncwave-*-1.x86_64.rpm` | `sudo dnf install ./syncwave-*-1.x86_64.rpm` |
-| Windows 10 / 11 · x64 | `SyncWave_*_x64-setup.exe` | Run the per-user installer |
-| Windows portable · x64 | `SyncWave_portable.exe` | Run directly |
-| macOS · Apple Silicon | `SyncWave_*_arm64.dmg` | Drag SyncWave into Applications |
+| Debian / Ubuntu · x64 | [`syncwave_0.1.5_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/syncwave_0.1.5_amd64.deb) | `sudo apt install ./syncwave_0.1.5_amd64.deb` |
+| Fedora · x64 | [`syncwave-0.1.5-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/syncwave-0.1.5-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.5-1.x86_64.rpm` |
+| Windows 10 / 11 · x64 | [`SyncWave_0.1.5_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/SyncWave_0.1.5_x64-setup.exe) | Run the per-user installer |
+| Windows portable · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/SyncWave_portable.exe) | Run directly |
+| macOS · Apple Silicon · v0.1.3 | [`SyncWave_0.1.3_arm64.dmg`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.3/SyncWave_0.1.3_arm64.dmg) | Drag SyncWave into Applications |
 
 Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, enable an AppIndicator extension. Wayland clipboard access requires data-control support; otherwise SyncWave tries X11. SyncWave reads the system language at each launch. Chinese locales use Simplified Chinese. All other locales default to English.
 
-> Verify your download against `SHA256SUMS`. The update manifest is signed separately. The RPM has no native GPG signature, the Windows binaries have no Authenticode signature, and the macOS app is ad-hoc signed, not notarized. Windows and macOS builds pass CI; desktop installation and interaction still need hands-on testing.
+> Check the file against `SHA256SUMS` from the matching release. SyncWave signs its update manifest separately. The RPM and Windows packages lack native signatures. The macOS disk image is from [v0.1.3](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.3) and contains an ad-hoc signed, unnotarized app.
 
 ## Quick start
 
 1. Launch SyncWave on both computers. Click each tray icon to open the compact panel (double-click with Ubuntu AppIndicators). Use the same LAN or enable Tailscale discovery on both devices.
 2. Click the monitor with signal waves at the right end of the device row to find devices. Hover over an icon to see the computer name. Click the icon and choose **Pair**. Confirm only if the six-digit PIN matches on both screens.
-3. With **Auto sync** enabled, copy text or a screenshot, then paste it on the other computer. For files, open the tray menu there and choose **Get & copy** before pasting.
+3. With **Auto sync** enabled, copy text or a screenshot, then paste it on the other computer. For files, click the entry in the receiving computer’s tray menu. Once the download finishes, paste into the destination folder.
 
 **Tray icon** — Right-click for **Quit** only. With Ubuntu AppIndicators, a single left-click also shows **Quit**. Double-click or middle-click to open the compact panel.
+
+**Move the panel** — On Windows and Linux, drag the short gray bar above the search box. Use the filter on the right to narrow history to text, links, images, or files.
 
 **Appearance** — The panel follows your system’s light or dark theme by default. On GNOME, the panel updates even while it’s open.
 
 **Download folder** — Click the folder icon at the bottom of the menu to open the folder. Hover over it to see the full path.
 
-**Reuse a clip** — Click a local entry to copy it and dismiss the menu. Open **⋯** to see the time and source, sync it again, show downloaded files in their folder, or delete the entry.
+**Reuse a clip** — Click a local entry to copy it and dismiss the menu. A cloud on the right marks an item awaiting download. Click the cloud or the entry to download and copy it. Hover over the entry to replace the cloud with **⋯**. Open **⋯** to see the time and source, sync it again, show downloaded files in their folder, or delete the entry.
 
 **Device icons** — Online computers light up and offline computers appear gray. Click the leftmost icon to rename this computer. With v0.1.2 or later on both computers, paired devices see the new name while connected or the next time they reconnect. Existing history entries keep their original source names.
 
@@ -72,16 +75,9 @@ Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, ena
 | A screenshot or image pixels | The image downloads automatically, up to 100 MiB. A slow image never replaces a newer copy. |
 | Files or folders, including image files copied in a file manager | Download only when requested. The default 5 GiB receive limit blocks new downloads rather than deleting existing files. |
 
-<table>
-  <tr>
-    <td width="50%"><img src="design/preview-light.png" alt="Linux light theme" /><p align="center"><sub>Light · English</sub></p></td>
-    <td width="50%"><img src="design/preview-dark.png" alt="Linux dark theme" /><p align="center"><sub>Dark · Simplified Chinese</sub></p></td>
-  </tr>
-</table>
+**Privacy** — Pair only trusted computers. The connection is encrypted, but local history and received files are not encrypted by SyncWave. **Pausing sync still records local history.** Quit from the tray to stop recording. History keeps up to 50 entries within a 256 MiB default cache budget. [Security policy](./SECURITY.md)
 
-**Privacy:** Pair only trusted computers. The connection is encrypted, but local history and received files are not encrypted by SyncWave. **Pausing sync still records local history.** Quit from the tray to stop recording. History keeps up to 50 entries within a 256 MiB default cache budget. [Security policy](./SECURITY.md)
-
-**Updates** — SyncWave checks quietly when you open the tray menu. A green dot next to the version number means an update is available. Click the version to download and start the upgrade. SyncWave verifies the Ed25519 manifest signature, package size and SHA-256. System installations on Linux require authorization and take effect at the next launch. Portable Windows builds and nonstandard Linux installations open the folder containing the verified package for manual installation.
+**Updates** — SyncWave checks quietly when you open the tray menu. A dot next to the version number means an update is available. Click the version to download and start the upgrade. SyncWave verifies the Ed25519 manifest signature, package size and SHA-256. System installations on Linux require authorization and take effect at the next launch. Portable Windows builds and nonstandard Linux installations open the folder containing the verified package for manual installation.
 
 ## Keyboard shortcuts
 

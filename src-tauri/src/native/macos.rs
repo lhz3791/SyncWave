@@ -35,6 +35,13 @@ struct Desktop {
     menu: RefCell<Vec<(Page, Action)>>,
 }
 
+struct DownloadSlot {
+    body: NSTrackingRectTag,
+    row: NSTrackingRectTag,
+    cloud: Retained<NSButton>,
+    more: Retained<NSButton>,
+}
+
 struct Panel {
     view: Retained<NSView>,
     search: Option<(Retained<NSSearchField>, Retained<NSPopUpButton>)>,
@@ -45,6 +52,7 @@ struct Panel {
     status: Retained<NSTextField>,
     rows: Vec<Row>,
     actions: Vec<Action>,
+    downloads: Vec<DownloadSlot>,
     _discovery: Option<Discovery>,
 }
 
@@ -123,6 +131,16 @@ define_class!(
                 Page::Settings,
                 Action::Toggle(*key, sender.state() != 0),
             );
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, event: &NSEvent) {
+            self.update_download_slot(event.trackingNumber(), true);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, event: &NSEvent) {
+            self.update_download_slot(event.trackingNumber(), false);
         }
 
         #[unsafe(method(more:))]
@@ -299,6 +317,21 @@ pub(super) fn post(event: Event) {
 }
 
 impl Target {
+    fn update_download_slot(&self, tag: NSTrackingRectTag, entering: bool) {
+        let Ok(panels) = self.ivars().panels.try_borrow() else {
+            return;
+        };
+        let Some(panel) = &panels[Page::History as usize] else {
+            return;
+        };
+        for slot in &panel.downloads {
+            if (entering && tag == slot.body) || (!entering && tag == slot.row) {
+                slot.cloud.setHidden(entering);
+                slot.more.setHidden(!entering);
+            }
+        }
+    }
+
     fn handle(&self, event: Event) {
         let mtm = self.mtm();
         let app = NSApplication::sharedApplication(mtm);
@@ -420,7 +453,7 @@ impl Target {
         parent.addSubview(&b);
     }
 
-    /// 无边框按钮：`accent` 时使用强调色文字，否则为透明点击区域。
+    /// 无边框按钮：`accent` 时使用主文字色，否则为透明点击区域。
     fn flat(
         &self,
         parent: &NSView,
@@ -439,7 +472,7 @@ impl Target {
         };
         b.setBordered(false);
         if accent {
-            b.setContentTintColor(Some(&NSColor::controlAccentColor()));
+            b.setContentTintColor(Some(&NSColor::labelColor()));
         }
         b.setFrame(frame);
         b.setTag(tag);
@@ -497,7 +530,7 @@ fn template(bytes: &[u8], description: &str) -> Retained<NSImage> {
 fn device_icon(button: &NSButton, platform: DevicePlatform, online: bool, tip: &str) {
     button_icon(button, platform.symbol(), tip);
     let color = if online {
-        NSColor::systemGreenColor()
+        NSColor::labelColor()
     } else {
         NSColor::systemGrayColor()
     };
@@ -665,7 +698,7 @@ impl Panel {
                 None,
             );
             marker.setImage(image.as_deref());
-            marker.setContentTintColor(Some(&NSColor::systemGreenColor()));
+            marker.setContentTintColor(Some(&NSColor::labelColor()));
             marker.setHidden(true);
             view.addSubview(&marker);
             dot = Some(marker);
@@ -720,6 +753,7 @@ impl Panel {
             status,
             rows: vec![],
             actions: vec![],
+            downloads: vec![],
             _discovery: (page == Page::Settings).then(|| Discovery::start(core)),
         }
     }
@@ -792,6 +826,7 @@ impl Panel {
             doc.addSubview(&divider);
         }
         self.actions.clear();
+        self.downloads.clear();
         for (index, row) in rows.iter().enumerate() {
             if let RowKind::Device { platform, online } = row.kind {
                 let peer = target.flat(
@@ -842,39 +877,45 @@ impl Panel {
                 more.setToolTip(Some(&ns(tr("更多操作", "More actions"))));
                 doc.addSubview(&more);
                 right -= 36.;
+                if row.awaiting_download() {
+                    let cloud = target.flat(&doc, more.frame(), "", ROWS + first, false);
+                    button_icon(&cloud, super::PENDING_ICON, row.buttons[0].0);
+                    cloud.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+                    more.setHidden(true);
+                    // Entering the body reveals More until the pointer leaves the
+                    // entire row. A direct click on the cloud still downloads.
+                    // SAFETY: Target owns the panel and handles both tracking events.
+                    let track = |w| unsafe {
+                        doc.addTrackingRect_owner_userData_assumeInside(
+                            rect(0., y, w, row_h),
+                            target,
+                            std::ptr::null_mut(),
+                            false,
+                        )
+                    };
+                    self.downloads.push(DownloadSlot {
+                        body: track(right),
+                        row: track(width),
+                        cloud,
+                        more,
+                    });
+                }
             }
             for (k, (title, action)) in row.buttons.iter().enumerate().rev() {
-                let paste = matches!(action, Action::Paste(_));
-                if history && !(paste && row.kind.pending()) {
-                    if paste {
+                if history {
+                    if matches!(action, Action::Paste(_)) {
                         click = Some((first + k as isize, right));
                     }
                     continue;
                 }
-                let w = if history {
-                    88.
-                } else if crate::i18n::english() {
-                    72.
-                } else {
-                    62.
-                };
+                let w = if crate::i18n::english() { 72. } else { 62. };
                 right -= w;
-                if history {
-                    target.flat(
-                        &doc,
-                        rect(right, y + (row_h - 32.) / 2., w, 32.),
-                        title,
-                        ROWS + first + k as isize,
-                        true,
-                    );
-                } else {
-                    target.button(
-                        &doc,
-                        rect(right, y + (row_h - 32.) / 2., w, 32.),
-                        title,
-                        ROWS + first + k as isize,
-                    );
-                }
+                target.button(
+                    &doc,
+                    rect(right, y + (row_h - 32.) / 2., w, 32.),
+                    title,
+                    ROWS + first + k as isize,
+                );
                 right -= 4.;
             }
             if !history {

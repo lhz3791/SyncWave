@@ -5,7 +5,7 @@ mod history;
 mod settings;
 #[path = "status_notifier.rs"]
 mod tray;
-use super::{Event, Page};
+use super::{Event, Page, SYMBOL_SIZE};
 use crate::i18n::tr;
 use crate::{
     commands::{self, Action, Row, Setting},
@@ -28,7 +28,7 @@ struct Desktop {
 
 struct Section {
     list: gtk::Box,
-    rows: Vec<(Row, gtk::Box)>,
+    rows: Vec<(Row, gtk::Widget)>,
 }
 
 struct Menu {
@@ -87,6 +87,10 @@ pub(super) fn post(event: Event) {
                     log::error!("无法初始化 GTK: {e}");
                     return;
                 }
+                // Prefer animated page steps to jumping to a click anywhere on the track.
+                if let Some(settings) = gtk::Settings::default() {
+                    settings.set_gtk_primary_button_warps_slider(false);
+                }
                 follow_system_theme();
                 install_styles();
             }
@@ -131,9 +135,12 @@ pub(super) fn post(event: Event) {
                     let m = menu.get_or_insert_with(|| Menu::new(core));
                     m.refresh(core, Page::Settings);
                     m.refresh(core, Page::History);
-                    m.window.show_all();
+                    // Measure the full panel before the first frame.
+                    if let Some(child) = m.window.child() {
+                        child.show_all();
+                    }
                     if !m.window.has_toplevel_focus() {
-                        m.position(match event {
+                        m.center(match event {
                             Event::Tray(x, y) if x >= 0 && y >= 0 => Some((x, y)),
                             _ => None,
                         });
@@ -233,11 +240,74 @@ fn text(value: &str, style: &str) -> gtk::Label {
     l
 }
 
-fn button(core: &Arc<Core>, page: Page, title: &str, action: Action) -> gtk::Button {
-    let button = gtk::Button::with_label(title);
-    let core = core.clone();
-    button.connect_clicked(move |_| commands::perform(&core, page, action.clone()));
-    button
+// Use an alpha mask so icons track GTK theme, focus and hover colours.
+fn symbol(bytes: &'static [u8]) -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    area.set_has_window(false);
+    area.set_size_request(SYMBOL_SIZE, SYMBOL_SIZE);
+    area.set_valign(Align::Center);
+    area.set_halign(Align::Center);
+    let pix = gtk::gdk_pixbuf::Pixbuf::from_read(bytes).expect("UI symbol");
+    let scale = f64::from(SYMBOL_SIZE) / f64::from(pix.width());
+    let mask = pix
+        .create_surface(1, None::<&gtk::gdk::Window>)
+        .expect("symbol mask");
+    area.connect_draw(move |widget, cr| {
+        let color = widget.style_context().color(widget.state_flags());
+        cr.set_source_rgba(color.red(), color.green(), color.blue(), color.alpha());
+        cr.scale(scale, scale);
+        let _ = cr.mask_surface(&mask, 0., 0.);
+        gtk::glib::Propagation::Stop
+    });
+    area
+}
+
+fn moving_panel(window: &gtk::Window) -> bool {
+    let display = window.display();
+    let Some(pointer) = display.default_seat().and_then(|s| s.pointer()) else {
+        return false;
+    };
+    if display.type_().name() != "GdkWaylandDisplay" {
+        return display.device_is_grabbed(&pointer);
+    }
+    // Wayland keeps the moving toplevel activated while the compositor owns
+    // keyboard focus. The pointer may already be well outside the handle.
+    window.window().is_some_and(|surface| {
+        surface.state().contains(gdk::WindowState::FOCUSED)
+            && surface
+                .device_position(&pointer)
+                .3
+                .contains(gdk::ModifierType::BUTTON1_MASK)
+    })
+}
+
+fn drag_handle(window: &gtk::Window) -> gtk::EventBox {
+    // Make the full top inset draggable, keeping the search entry and filter independent.
+    let drag = gtk::EventBox::new();
+    drag.set_height_request(super::DRAG_HEIGHT);
+    drag.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+    let grip = gtk::Box::new(Vertical, 0);
+    class(&grip, "ds-grip");
+    grip.set_halign(Align::Center);
+    grip.set_valign(Align::Center);
+    drag.add(&grip);
+    drag.connect_realize(|area| {
+        if let Some(surface) = area.window() {
+            surface.set_cursor(gdk::Cursor::from_name(&area.display(), "grab").as_ref());
+        }
+    });
+    let weak = window.downgrade();
+    drag.connect_button_press_event(move |_, event| {
+        if event.button() == 1 {
+            if let Some(window) = weak.upgrade() {
+                let (x, y) = event.root();
+                window.begin_move_drag(1, x as i32, y as i32, event.time());
+                return glib::Propagation::Stop;
+            }
+        }
+        glib::Propagation::Proceed
+    });
+    drag
 }
 
 impl Menu {
@@ -248,11 +318,15 @@ impl Menu {
         window.set_resizable(false);
         window.set_skip_taskbar_hint(true);
         window.set_skip_pager_hint(true);
-        window.set_type_hint(gdk::WindowTypeHint::PopupMenu);
         window.set_keep_above(true);
         window.set_default_size(super::PANEL_W, -1);
         class(&window, "ds-window");
         window.connect_focus_out_event(|window, _| {
+            // A window move temporarily takes keyboard focus. Check the grab
+            // before the idle callback, since the button may be up by then.
+            if moving_panel(window) {
+                return glib::Propagation::Proceed;
+            }
             let weak = window.downgrade();
             glib::idle_add_local_once(move || {
                 if let Some(w) = weak.upgrade() {
@@ -302,7 +376,12 @@ impl Menu {
         let overlay = gtk::Overlay::new();
         window.add(&overlay);
         let root = gtk::Box::new(Vertical, 0);
+        // The scrollbar lives at the edge. Section content has its own inset.
+        root.set_margin_start(2);
+        root.set_margin_end(2);
+        root.set_margin_bottom(6);
         overlay.add(&root);
+        root.add(&drag_handle(&window));
         let clips = Section::new();
         let devices = Section::new();
         let history = history::History::new(&window, &clips.list, &root);
@@ -328,10 +407,14 @@ impl Menu {
         }
     }
 
-    fn position(&self, point: Option<(i32, i32)>) {
+    fn center(&self, point: Option<(i32, i32)>) {
         let Some(display) = gdk::Display::default() else {
             return;
         };
+        // Wayland places top-level windows itself. Leave the native backend in use.
+        if display.type_().name() == "GdkWaylandDisplay" {
+            return;
+        }
         let pointer = display.default_seat().and_then(|s| s.pointer()).map(|p| {
             let (_, x, y) = p.position();
             (x, y)
@@ -342,21 +425,12 @@ impl Menu {
         };
         let area = monitor.workarea();
         let (_, size) = self.window.preferred_size();
-        let w = size.width.max(super::PANEL_W);
-        let h = size.height;
-        let left = area.x() + 4;
-        let top = area.y() + 4;
-        let right = (area.x() + area.width() - w - 4).max(left);
-        let bottom = (area.y() + area.height() - h - 4).max(top);
-        let below = if y.saturating_add(6) <= bottom {
-            y + 6
-        } else {
-            y.saturating_sub(h + 6)
-        };
-        self.window.move_(
-            x.saturating_sub(w / 2).clamp(left, right),
-            below.clamp(top, bottom),
+        let (x, y) = super::centered_origin(
+            (area.x(), area.y(), area.width(), area.height()),
+            size.width.max(super::PANEL_W),
+            size.height,
         );
+        self.window.move_(x, y);
     }
 
     fn feedback(&mut self, message: &str) {
@@ -427,9 +501,9 @@ impl Section {
             let widget = if let Some(pos) = self.rows.iter().position(|(old, _)| *old == row) {
                 self.rows.remove(pos).1
             } else {
-                let w = match page {
-                    Page::Settings => settings::device(core, &row),
-                    Page::History => history::item(core, &row, scale),
+                let w: gtk::Widget = match page {
+                    Page::Settings => settings::device(core, &row).upcast(),
+                    Page::History => history::item(core, &row, scale).upcast(),
                 };
                 self.list.add(&w);
                 w.show_all();

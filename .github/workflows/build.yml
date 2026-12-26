@@ -19,6 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-15]
+        exclude:
+          - os: ${{ vars.SYNCWAVE_SKIP_MACOS_SHA == github.sha && 'macos-15' || 'none' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -81,6 +83,7 @@ jobs:
           merge-multiple: true
       - name: Sign update metadata for this stable tag
         env:
+          SYNCWAVE_SKIP_MACOS: ${{ vars.SYNCWAVE_SKIP_MACOS_SHA == github.sha }}
           SYNCWAVE_UPDATE_PRIVATE_KEY: ${{ secrets.SYNCWAVE_UPDATE_PRIVATE_KEY }}
         run: python3 scripts/release.py sign release-assets
       - name: Stage draft for maintainer review

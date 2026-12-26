@@ -22,7 +22,14 @@ use windows_sys::{
         Foundation::*,
         Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::GetDpiForSystem, Shell::*, WindowsAndMessaging::*},
+        UI::{
+            HiDpi::{
+                GetDpiForMonitor, GetDpiForSystem, GetSystemMetricsForDpi,
+                SystemParametersInfoForDpi, MDT_EFFECTIVE_DPI,
+            },
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
     },
 };
 
@@ -34,6 +41,7 @@ const CLOSE: u32 = WM_APP + 4;
 const SCROLL: u32 = WM_APP + 5;
 const CONTEXT: u32 = WM_APP + 6;
 const THEME: u32 = WM_APP + 7;
+const ROW_FOCUS: u32 = WM_APP + 8;
 
 // 消息只负责唤醒；绝不把来自其他进程的 WPARAM/LPARAM 解引用为 Rust 指针。
 static SINK: OnceLock<(usize, mpsc::Sender<Event>)> = OnceLock::new();
@@ -91,26 +99,32 @@ impl Menu {
         GetCursorPos(&mut point);
         let mut monitor: MONITORINFO = zeroed();
         monitor.cbSize = size_of::<MONITORINFO>() as _;
-        if GetMonitorInfoW(
-            MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST),
-            &mut monitor,
-        ) == 0
-        {
+        let display = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(display, &mut monitor) == 0 {
             return Err(io::Error::last_os_error());
         }
+        let (mut dpi, mut dpi_y) = (0, 0);
+        if GetDpiForMonitor(display, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y) != 0 || dpi == 0 {
+            dpi = GetDpiForSystem();
+        }
+        MENU_DPI.set(dpi as i32);
         let area = monitor.rcWork;
         let settings = Page::Settings.height();
-        let history = Page::History
-            .height()
-            .min(((area.bottom - area.top - 12) * 96 / px(96) - settings).max(108));
-        let w = px(super::PANEL_W) + 2 * GetSystemMetrics(SM_CXBORDER);
-        let h = px(history + settings) + 2 * GetSystemMetrics(SM_CYBORDER);
-        let x = (point.x - w / 2).clamp(area.left, (area.right - w).max(area.left));
-        let y = if point.y + h + 4 <= area.bottom {
-            point.y + 4
-        } else {
-            (point.y - h - 4).max(area.top)
-        };
+        let history = Page::History.height().min(
+            ((area.bottom - area.top - 12) * 96 / px(96) - settings).max(panel::MIN_HISTORY_HEIGHT),
+        );
+        let w = px(super::PANEL_W) + 2 * GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+        let h = px(history) + px(settings) + 2 * GetSystemMetricsForDpi(SM_CYBORDER, dpi);
+        let (x, y) = super::centered_origin(
+            (
+                area.left,
+                area.top,
+                area.right - area.left,
+                area.bottom - area.top,
+            ),
+            w,
+            h,
+        );
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             CLASS,
@@ -183,7 +197,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             PostMessageW(hwnd, CLOSE, 0, 0);
             return DefWindowProcW(hwnd, msg, wp, lp);
         }
-        WM_PAINT => draw::paint(hwnd, hwnd),
+        WM_PAINT => draw::paint(hwnd, hwnd, false),
         WM_DRAWITEM | WM_ERASEBKGND => return 1,
         WM_NCDESTROY => {
             draw::detach(hwnd);
@@ -196,7 +210,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         {
             add_tray(hwnd, GetClassLongPtrW(hwnd, GCLP_HICON) as HICON);
         }
-        WM_CLOSE => {
+        // Discard the cached bitmap when the display scale changes mid-popup.
+        WM_CLOSE | WM_DPICHANGED => {
             PostMessageW(hwnd, CLOSE, 0, 0);
         }
         WM_ENDSESSION if wp != 0 => {
@@ -301,9 +316,11 @@ pub(crate) fn run(
                                 popup.panels[page as usize].refresh(&core);
                             }
                         }
-                        Event::Status(page, text) => {
+                        Event::Status(_page, text) => {
                             if let Some(popup) = &mut menu {
-                                popup.panels[page as usize].status(&core, &text);
+                                // The shared footer has room for feedback without
+                                // reserving a blank line below the history.
+                                popup.panels[Page::Settings as usize].status(&core, &text);
                             }
                         }
                         Event::Notice(title, text) => {
@@ -356,32 +373,35 @@ pub(crate) fn run(
     Ok(())
 }
 
-fn px(v: i32) -> i32 {
-    // System-DPI aware (windows.manifest); Windows scales the complete window
-    // when moving it to a monitor with a different scale factor.
-    static DPI: OnceLock<i32> = OnceLock::new();
-    (v * DPI.get_or_init(|| unsafe { GetDpiForSystem() as i32 }) + 48) / 96
+thread_local! {
+    // The UI thread owns one popup. Re-evaluate its monitor on every open.
+    static MENU_DPI: std::cell::Cell<i32> = const { std::cell::Cell::new(96) };
 }
 
-unsafe fn ui_font(size: i32, weight: i32) -> HFONT {
-    CreateFontW(
-        -px(size),
+fn px(v: i32) -> i32 {
+    (v * MENU_DPI.get() + 48) / 96
+}
+
+unsafe fn ui_font(min_px: i32) -> HFONT {
+    // Retain the system face, weight, smoothing and any larger user-selected size.
+    let mut metrics: NONCLIENTMETRICSW = zeroed();
+    metrics.cbSize = size_of::<NONCLIENTMETRICSW>() as u32;
+    if SystemParametersInfoForDpi(
+        SPI_GETNONCLIENTMETRICS,
+        metrics.cbSize,
+        (&mut metrics as *mut NONCLIENTMETRICSW).cast(),
         0,
-        0,
-        0,
-        weight,
-        0,
-        0,
-        0,
-        DEFAULT_CHARSET as _,
-        0,
-        0,
-        CLEARTYPE_QUALITY as _,
-        0,
-        if crate::i18n::english() {
-            w!("Segoe UI")
-        } else {
-            w!("Microsoft YaHei UI")
-        },
-    )
+        MENU_DPI.get() as u32,
+    ) != 0
+    {
+        let mut dialog = metrics.lfMessageFont;
+        if dialog.lfHeight.abs() < px(min_px) {
+            dialog.lfHeight = -px(min_px);
+        }
+        let font = CreateFontIndirectW(&dialog);
+        if !font.is_null() {
+            return font;
+        }
+    }
+    GetStockObject(DEFAULT_GUI_FONT)
 }

@@ -5,10 +5,10 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,8 +50,13 @@ def sign(folder):
     mac = {f'SyncWave_{version}_{arch}.dmg' for arch in ('arm64', 'x86_64')}
     allowed = required | mac | {f'syncwave_{version}_arm64.deb', f'syncwave-{version}-1.aarch64.rpm'}
     names = {p.name for p in folder.iterdir()}
-    if not required <= names or not names & mac or not names <= allowed:
-        raise SystemExit('Expected only fresh Linux, Windows and macOS artifacts in release folder')
+    skip_macos = os.environ.get('SYNCWAVE_SKIP_MACOS') == 'true'
+    if not required <= names or not names <= allowed:
+        raise SystemExit('Missing Linux or Windows packages or unexpected release files')
+    if skip_macos and names & mac:
+        raise SystemExit('Unexpected macOS package in a Linux and Windows release')
+    if not skip_macos and not names & mac:
+        raise SystemExit('Missing macOS package')
     files = {}
     for name in sorted(names):
         path = folder / name

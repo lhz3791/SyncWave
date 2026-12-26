@@ -1,8 +1,8 @@
 //! GTK 设置面板。展示和编辑分开，设备刷新时保留正在输入的内容。
-use super::{class, icon, text, Action, Core, Page, Row, Setting};
+use super::{class, icon, symbol, text, Action, Core, Page, Row, Setting};
 use crate::commands::{DevicePlatform, RowKind};
 use crate::i18n::tr;
-use crate::native::{settings_icon, SYMBOL_SIZE};
+use crate::native::settings_icon;
 use crate::{commands, native::Discovery};
 use gtk::{
     prelude::*,
@@ -20,28 +20,6 @@ pub(super) struct Settings {
     peers: gtk::ScrolledWindow,
     separator: gtk::Separator,
     _discovery: Discovery,
-}
-
-// Use an alpha mask so icons track GTK theme, focus and hover colours.
-fn symbol(bytes: &'static [u8]) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::new();
-    area.set_has_window(false);
-    area.set_size_request(SYMBOL_SIZE, SYMBOL_SIZE);
-    area.set_valign(Align::Center);
-    area.set_halign(Align::Center);
-    let pix = gtk::gdk_pixbuf::Pixbuf::from_read(bytes).expect("device symbol");
-    let scale = f64::from(SYMBOL_SIZE) / f64::from(pix.width());
-    let mask = pix
-        .create_surface(1, None::<&gtk::gdk::Window>)
-        .expect("device mask");
-    area.connect_draw(move |widget, cr| {
-        let color = widget.style_context().color(widget.state_flags());
-        cr.set_source_rgba(color.red(), color.green(), color.blue(), color.alpha());
-        cr.scale(scale, scale);
-        let _ = cr.mask_surface(&mask, 0., 0.);
-        gtk::glib::Propagation::Stop
-    });
-    area
 }
 
 fn settings_button(core: &Arc<Core>, title: &str, action: &Action) -> gtk::Button {
@@ -184,11 +162,11 @@ impl NameEditor {
 
 impl Settings {
     pub(super) fn new(core: &Arc<Core>, list: &gtk::Box, parent: &gtk::Box) -> Self {
-        let root = gtk::Box::new(Vertical, 4);
+        let root = gtk::Box::new(Vertical, 8);
         class(&root, "ds-settings");
-        root.set_margin_start(12);
-        root.set_margin_end(12);
-        root.set_margin_bottom(4);
+        root.set_margin_start(18);
+        root.set_margin_end(18);
+        root.set_margin_bottom(3);
         parent.add(&root);
         let s = core.config.get();
         let folder = settings_button(
@@ -229,7 +207,7 @@ impl Settings {
 
         let options = gtk::Grid::new();
         options.set_column_homogeneous(true);
-        options.set_column_spacing(16);
+        options.set_column_spacing(20);
         class(&options, "ds-group");
         let mut switches = vec![];
         for (i, key) in Setting::ALL.into_iter().enumerate() {
@@ -312,8 +290,9 @@ impl Settings {
         dot.set_size_request(6, 6);
         dot.set_valign(Align::Center);
         dot.set_no_show_all(true);
-        dot.connect_draw(|_, cr| {
-            cr.set_source_rgb(0.12, 0.76, 0.4);
+        dot.connect_draw(|widget, cr| {
+            let color = widget.style_context().color(widget.state_flags());
+            cr.set_source_rgba(color.red(), color.green(), color.blue(), color.alpha());
             cr.arc(3., 3., 3., 0., std::f64::consts::TAU);
             let _ = cr.fill();
             gtk::glib::Propagation::Stop

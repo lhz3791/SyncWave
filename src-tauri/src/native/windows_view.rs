@@ -29,15 +29,14 @@ impl View<'_> {
                 return right - 34;
             }
         }
-        let w = c.measure(title, c.small) + 18;
+        let w = c.measure(title) + 18;
         let a = Area(right - w, y, w, 32);
         if primary {
-            c.round(a, 6, c.t.soft, c.t.soft);
+            c.round(a, 6, c.t.soft);
         }
         c.text(
             a,
             title,
-            c.small,
             if primary { c.t.accent } else { c.t.muted },
             DT_CENTER,
         );
@@ -47,7 +46,6 @@ impl View<'_> {
 
     fn editor(&mut self, x: i32, y: i32, right: i32) {
         let c = self.c;
-        c.round(Area(x, y, right - 74 - x, 34), 8, c.t.bg, c.t.accent);
         self.field = Some(Area(x + 8, y + 7, right - 90 - x, 22));
         c.icon(right - 62, y + 7, Icon::Check, c.t.accent);
         c.icon(right - 26, y + 7, Icon::Close, c.t.muted);
@@ -73,40 +71,38 @@ impl View<'_> {
     ) {
         let c = self.c;
         let t = c.t;
-        let right = SETTINGS_W - 16;
-        c.rect(Area(16, 0, right - 16, 1), t.edge);
-        let top = DEVICE_TOP + 9;
+        let right = SETTINGS_W - INSET;
+        c.rect(Area(INSET, 0, right - INSET, 1), t.edge);
+        let top = DEVICE_TOP + (DEVICE_SPACE - 28) / 2;
         if editing {
-            self.editor(16, DEVICE_TOP + 6, right);
+            self.editor(INSET, DEVICE_TOP + 8, right);
         } else if let Some(row) = devices.first().filter(|r| r.kind == RowKind::Pairing) {
             let mut end = right;
             for (name, action) in row.buttons.iter().rev() {
                 end = self.button(
                     end,
-                    DEVICE_TOP + 7,
+                    DEVICE_TOP + 9,
                     name,
                     Intent::Run(action.clone()),
                     matches!(action, Action::Respond(_, true)),
                 );
             }
             c.text(
-                Area(16, DEVICE_TOP + 2, end - 16, 22),
+                Area(INSET, DEVICE_TOP + 4, end - INSET, 22),
                 &row.title,
-                c.bold,
                 t.accent,
                 0,
             );
             c.text(
-                Area(16, DEVICE_TOP + 24, end - 16, 20),
+                Area(INSET, DEVICE_TOP + 26, end - INSET, 20),
                 crate::native::pin_hint(),
-                c.small,
                 t.muted,
                 0,
             );
         } else {
-            let local = Area(16, top, 28, 28);
-            let online_color = if t.dark { 0x33dbb1 } else { 0x00977d };
-            let offline_color = if t.dark { 0x777d83 } else { 0x93989d };
+            let local = Area(INSET, top, 28, 28);
+            let online_color = t.accent;
+            let offline_color = if t.dark { 0x808080 } else { 0xa0a0a0 };
             c.symbol(
                 local,
                 crate::commands::DevicePlatform::Windows.symbol(),
@@ -118,13 +114,13 @@ impl View<'_> {
                 Intent::Rename,
             );
             if !devices.is_empty() {
-                c.rect(Area(49, top + 6, 1, 16), t.edge);
+                c.rect(Area(INSET + 33, top + 6, 1, 16), t.edge);
             }
             for (i, row) in devices.iter().enumerate() {
                 let RowKind::Device { platform, online } = row.kind else {
                     continue;
                 };
-                let area = Area(55 + i as i32 * 32, top, 28, 28);
+                let area = Area(INSET + 39 + i as i32 * 32, top, 28, 28);
                 c.symbol(
                     area,
                     platform.symbol(),
@@ -145,32 +141,24 @@ impl View<'_> {
             );
         }
         let y = DEVICE_TOP + DEVICE_SPACE;
-        c.rect(Area(16, y, right - 16, 1), t.edge);
+        c.rect(Area(INSET, y, right - INSET, 1), t.edge);
         for (i, key) in Setting::ALL.into_iter().enumerate() {
-            let top = y + 4 + 26 * (i / 2) as i32;
-            let pitch = (SETTINGS_W - 16) / 2;
-            let left = 16 + pitch * (i % 2) as i32;
+            let top = y + 8 + 32 * (i / 2) as i32;
+            let pitch = (SETTINGS_W - INSET) / 2;
+            let left = INSET + pitch * (i % 2) as i32;
             let enabled = key.available();
             let on = key.get(cfg);
-            let x = left + pitch - 50;
-            let track = if enabled && on { t.switch_on } else { t.off };
-            c.round(Area(x, top + 4, 34, 18), 9, track, track);
-            let knob = if enabled { 0xffffff } else { t.bg };
-            c.round(
-                Area(x + if on { 18 } else { 2 }, top + 6, 14, 14),
-                7,
-                knob,
-                knob,
-            );
+            let x = left + pitch - INSET - 4 - 34;
+            let track = if enabled && on { t.accent } else { t.off };
+            c.pill(Area(x, top + 7, 34, 18), track, Some((on, t.bg)));
             c.text(
-                Area(left, top, pitch - 54, 26),
+                Area(left + 4, top, x - left - 8, 32),
                 key.title(),
-                c.small,
                 if enabled { t.text } else { t.muted },
                 0,
             );
             self.targets.push(Target {
-                area: Area(left - 4, top, pitch - 8, 26),
+                area: Area(left, top, pitch - INSET, 32),
                 title: format!(
                     "{}: {}",
                     key.title(),
@@ -184,34 +172,41 @@ impl View<'_> {
                 enabled,
             });
         }
-        let foot = bottom - 40;
-        c.rect(Area(16, foot - 5, right - 16, 1), t.edge);
-        if !status.is_empty() {
-            c.text(Area(16, foot, right - 16, 32), status, c.small, t.muted, 0);
-        } else {
-            self.button(
-                42,
-                foot + 2,
-                &crate::native::folder_tip(&cfg.receive_dir),
-                Intent::Run(Action::ReceiveDir),
-                false,
-            );
-            c.icon(right - 24, foot + 6, Icon::Power, t.muted);
-            self.hit(
-                Area(right - 28, foot + 2, 28, 28),
-                tr("退出", "Quit"),
-                Intent::Quit,
-            );
-            let right = right - 38;
+        let divider = y + 80;
+        let foot = divider + (bottom - divider - 32) / 2;
+        c.rect(Area(INSET, divider, right - INSET, 1), t.edge);
+        let start = INSET + 28;
+        self.button(
+            start,
+            foot + 2,
+            &crate::native::folder_tip(&cfg.receive_dir),
+            Intent::Run(Action::ReceiveDir),
+            false,
+        );
+        c.icon(right - 24, foot + 6, Icon::Power, t.muted);
+        self.hit(
+            Area(right - 28, foot + 2, 28, 28),
+            tr("退出", "Quit"),
+            Intent::Quit,
+        );
+        let end = right - 38;
+        if status.is_empty() {
             let available = crate::update::available();
             let label = crate::native::VERSION;
-            let w = c.measure(label, c.small) + 6;
-            let x = right - w - if available { 12 } else { 0 };
-            c.text(Area(x, foot, w, 32), label, c.small, t.muted, DT_RIGHT);
+            let w = c.measure(label) + 6;
+            let x = end - w - if available { 12 } else { 0 };
+            c.caption(Area(x, foot, w, 32), label);
             if available {
-                c.round(Area(right - 6, foot + 13, 6, 6), 3, 0x20bf64, 0x20bf64);
-                self.hit(Area(x - 4, foot, right - x + 8, 32), label, Intent::Upgrade);
+                c.pill(Area(end - 6, foot + 13, 6, 6), t.accent, None);
+                self.hit(Area(x - 4, foot, end - x + 8, 32), label, Intent::Upgrade);
             }
+        } else {
+            c.text(
+                Area(start + 10, foot, end - start - 10, 32),
+                status,
+                t.muted,
+                DT_CENTER,
+            );
         }
     }
 
@@ -222,42 +217,44 @@ impl View<'_> {
         count: usize,
         rows: impl Iterator<Item = &'r Row>,
         thumbs: &mut HashMap<PathBuf, image::RgbaImage>,
-        status: &str,
     ) {
         let c = self.c;
         let t = c.t;
-        let (left, right) = (16, HISTORY_W - 16);
+        let (left, right) = (INSET, HISTORY_W - INSET);
+        c.pill(
+            Area((HISTORY_W - 32) / 2, (DRAG_HEIGHT - 3) / 2, 32, 3),
+            t.off,
+            None,
+        );
         let category = Filter::tabs()
             .into_iter()
             .find(|(kind, _)| *kind == filter)
             .unwrap()
             .1;
-        let select = right - c.measure(category, c.body) - 28;
-        c.icon(left, 13, Icon::Search, t.muted);
-        self.field = Some(Area(left + 26, 13, select - left - 62, 22));
+        let select = right - c.measure(category) - 34;
+        c.icon(ICON_CENTER - 10, 18, Icon::Search, t.muted);
+        self.field = Some(Area(TITLE_X, 17, select - TITLE_X - 36, 22));
         if has_query {
-            c.icon(select - 28, 13, Icon::Close, t.muted);
+            c.icon(select - 28, 18, Icon::Close, t.muted);
             self.hit(
-                Area(select - 34, 7, 32, 32),
+                Area(select - 34, 12, 32, 32),
                 tr("清空搜索", "Clear search"),
                 Intent::Clear,
             );
         }
         c.text(
-            Area(select, 7, right - select - 22, 32),
+            Area(select, 12, right - select - 26, 32),
             category,
-            c.body,
             t.muted,
             DT_RIGHT,
         );
-        c.icon(right - 20, 13, Icon::Chevron, t.muted);
+        c.icon(HISTORY_W - ICON_CENTER - 10, 18, Icon::Chevron, t.muted);
         self.hit(
-            Area(select, 7, right - select, 32),
+            Area(select, 12, right - select, 32),
             category,
             Intent::ChooseFilter,
         );
-        c.rect(Area(0, HISTORY_TOP - 2, HISTORY_W, 1), t.edge);
-        let mut bottom = HISTORY_TOP;
+        c.rect(Area(left, HEADER_H - 1, right - left, 1), t.edge);
         if count == 0 {
             let hint = if !has_query && filter == Filter::All {
                 tr("复制后，内容会显示在这里", "Copied items will appear here")
@@ -267,74 +264,83 @@ impl View<'_> {
             c.text(
                 Area(left, HISTORY_TOP + 15, right - left, 40),
                 hint,
-                c.body,
                 t.muted,
                 DT_CENTER,
             );
         }
         for (i, row) in rows.enumerate() {
             let y = HISTORY_TOP + i as i32 * ROW_H;
-            bottom = y + ROW_H;
-            let tile = Area(left, y + 8, 20, 20);
-            let image = row.thumb.as_ref().and_then(|p| {
-                if !thumbs.contains_key(p) {
-                    thumbs.insert(p.clone(), thumbnail(image::open(p).ok()?, 20));
+            if let Some(path) = &row.thumb {
+                if !thumbs.contains_key(path) {
+                    if let Ok(img) = image::open(path) {
+                        thumbs.insert(path.clone(), thumbnail(img, 20));
+                    }
                 }
-                thumbs.get(p)
-            });
-            if let Some(img) = image {
-                c.image(tile, img, t.bg);
-            } else {
-                let glyph = match row.kind {
-                    RowKind::Text => Icon::Text,
-                    RowKind::Link => Icon::Link,
-                    RowKind::Path => Icon::Folder,
-                    RowKind::Image { .. } => Icon::Image,
-                    _ => Icon::File,
-                };
-                c.icon(left, y + 8, glyph, t.muted);
             }
-            c.icon(right - 24, y + 8, Icon::More, t.muted);
+            let (body, more) = draw_row(c, row, y, thumbs, false);
             self.hit(
-                Area(right - 30, y + 2, 30, 32),
+                more,
                 tr("更多操作", "More actions"),
                 Intent::More(row.id.clone()),
             );
-            let mut end = right - 32;
             if let Some((title, action @ Action::Paste(_))) = row.buttons.first() {
-                if row.kind.pending() {
-                    end = self.button(end, y + 2, title, Intent::Run(action.clone()), true);
-                } else {
-                    self.hit(
-                        Area(left - 4, y + 3, right - left - 34, ROW_H - 6),
-                        &format!("{title}: {}", row.title),
-                        Intent::Run(action.clone()),
-                    );
-                }
+                self.hit(
+                    body,
+                    &format!("{title}: {}", row.title),
+                    Intent::Run(action.clone()),
+                );
             }
-            let flags = if matches!(row.kind, RowKind::Link | RowKind::Path) {
-                DT_PATH_ELLIPSIS
-            } else {
-                0
-            };
-            c.text(
-                Area(left + 28, y, end - left - 32, ROW_H),
-                &row.title,
-                c.body,
-                t.text,
-                flags,
-            );
-        }
-        if !status.is_empty() {
-            c.text(
-                Area(left, bottom, right - left, 24),
-                status,
-                c.small,
-                t.muted,
-                DT_CENTER,
-            );
         }
     }
+}
+
+// Redrawing a hover uses only cached thumbnails and masks. The trailing
+// action owns a separate hit area, but shares the background of the row.
+pub(super) fn draw_row(
+    c: &Canvas,
+    row: &Row,
+    y: i32,
+    thumbs: &HashMap<PathBuf, image::RgbaImage>,
+    active: bool,
+) -> (Area, Area) {
+    let t = c.t;
+    let left = ICON_CENTER - 10;
+    let bounds = Area(ROW_INSET, y, HISTORY_W - 2 * ROW_INSET, ROW_H);
+    let more = Area(HISTORY_W - ICON_CENTER - 16, y + (ROW_H - 32) / 2, 32, 32);
+    let body = Area(bounds.0, y, more.0 - bounds.0, ROW_H);
+    let bg = if active { t.soft } else { t.bg };
+    c.rect(bounds, t.bg);
+    if active {
+        c.round(bounds, 8, bg);
+        c.more(more);
+    } else if row.awaiting_download() {
+        c.symbol(more, crate::native::PENDING_ICON, t.muted);
+    }
+    let icon_y = y + (ROW_H - 20) / 2;
+    if let Some(image) = row.thumb.as_ref().and_then(|p| thumbs.get(p)) {
+        c.image(Area(left, icon_y, 20, 20), image, bg);
+    } else {
+        let glyph = match row.kind {
+            RowKind::Text => Icon::Text,
+            RowKind::Link => Icon::Link,
+            RowKind::Path => Icon::Folder,
+            RowKind::Image { .. } => Icon::Image,
+            _ => Icon::File,
+        };
+        c.icon_on(left, icon_y, glyph, t.muted, bg);
+    }
+    let flags = if matches!(row.kind, RowKind::Path) {
+        DT_PATH_ELLIPSIS
+    } else {
+        0
+    };
+    c.text(
+        Area(TITLE_X, y, more.0 - TITLE_X - 8, ROW_H),
+        &row.title,
+        t.text,
+        flags,
+    );
+    (body, more)
 }
 
 #[cfg(test)]
@@ -355,6 +361,9 @@ mod tests {
             .collect();
         for (i, &Area(x, y, w, h)) in areas.iter().enumerate() {
             assert!(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= width && y + h <= height);
+            if height == Page::History.height() {
+                assert!(y >= DRAG_HEIGHT, "control overlaps the window drag area");
+            }
             for &Area(a, b, c, d) in &areas[..i] {
                 assert!(x + w <= a || a + c <= x || y + h <= b || b + d <= y);
             }
@@ -362,7 +371,32 @@ mod tests {
     }
 
     #[test]
+    fn scrollbar_drag_reaches_both_ends_at_each_scale() {
+        for dpi in [96, 120, 144, 192] {
+            MENU_DPI.set(dpi);
+            for (track, visible, total) in [(176, 5, 7), (176, 5, 50), (42, 7, 10)] {
+                for top in 0..=total - visible {
+                    let thumb = Thumb::new(track, visible, total, top);
+                    assert!(thumb.start >= 0 && thumb.start + thumb.length <= track);
+                    assert_eq!(thumb.row(px(thumb.start)), top);
+                    assert_eq!(thumb.row(-10), 0);
+                    assert_eq!(thumb.row(px(track) + 10), total - visible);
+                }
+            }
+        }
+        MENU_DPI.set(96);
+    }
+
+    #[test]
     fn native_panel_targets_fit_and_do_not_overlap() {
+        for dpi in [96, 120, 144, 192] {
+            MENU_DPI.set(dpi);
+            check_layout_at_current_dpi();
+        }
+        MENU_DPI.set(96);
+    }
+
+    fn check_layout_at_current_dpi() {
         // A hidden system control gives us the actual Win32 font metrics. No
         // application instance, tray, clipboard or network activity is needed.
         let hwnd = unsafe {
@@ -384,6 +418,36 @@ mod tests {
         assert!(!hwnd.is_null());
         let height = Page::Settings.height();
         let canvas = unsafe { Canvas::new(hwnd, PANEL_W, Page::History.height()) }.unwrap();
+        // Check the actual GDI font, including Windows' per-monitor scaling.
+        unsafe {
+            let mut metrics: NONCLIENTMETRICSW = zeroed();
+            metrics.cbSize = size_of::<NONCLIENTMETRICSW>() as u32;
+            assert_ne!(
+                SystemParametersInfoForDpi(
+                    SPI_GETNONCLIENTMETRICS,
+                    metrics.cbSize,
+                    (&mut metrics as *mut NONCLIENTMETRICSW).cast(),
+                    0,
+                    MENU_DPI.get() as u32,
+                ),
+                0
+            );
+            let mut actual: LOGFONTW = zeroed();
+            let len = size_of::<LOGFONTW>() as i32;
+            assert_eq!(
+                GetObjectW(canvas.font, len, (&mut actual as *mut LOGFONTW).cast()),
+                len
+            );
+            let expected = metrics.lfMessageFont;
+            let face = |f: &LOGFONTW| {
+                let name = f.lfFaceName.split(|c| *c == 0).next().unwrap();
+                String::from_utf16_lossy(name)
+            };
+            assert_eq!(face(&actual), face(&expected));
+            assert_eq!(actual.lfHeight.abs(), expected.lfHeight.abs().max(px(14)));
+            assert_eq!(actual.lfWeight, expected.lfWeight);
+            assert_eq!(actual.lfQuality, expected.lfQuality);
+        }
         let cfg = Settings {
             device_name: "W".repeat(32),
             receive_dir: r"C:\Demo\Downloads".into(),
@@ -426,11 +490,9 @@ mod tests {
             assert!(folder.title.contains(&cfg.receive_dir));
             assert!(view.targets.iter().any(|t| t.action == Intent::Quit));
             for button in &view.targets {
-                let font = match button.action {
-                    Intent::Run(Action::Respond(..)) => canvas.small,
-                    _ => continue,
-                };
-                assert!(canvas.measure(&button.title, font) + 10 <= button.area.2);
+                if matches!(button.action, Intent::Run(Action::Respond(..))) {
+                    assert!(canvas.measure(&button.title) + 10 <= button.area.2);
+                }
             }
         }
         let peers: Vec<Row> = (0..DEVICE_SLOTS)
@@ -468,7 +530,7 @@ mod tests {
             .iter()
             .any(|t| matches!(t.action, Intent::Run(Action::Unpair(_)))));
         // Include the clear button, both kinds of row actions and the last
-        // visible row. A pending download must never share the copy target.
+        // visible row. Local and pending entries share the same primary target.
         let rows: Vec<_> = (0..(Page::History.height() - HISTORY_BASE) / ROW_H)
             .map(|i| {
                 let id = i.to_string();
@@ -497,9 +559,30 @@ mod tests {
             rows.len(),
             rows.iter(),
             &mut HashMap::new(),
-            "",
         );
         assert!(view.field.is_some());
+        assert_eq!(rows.len(), 5);
+        assert_eq!(view.field.unwrap().0, TITLE_X);
+        assert_eq!(
+            HISTORY_BASE + ROW_H * rows.len() as i32,
+            Page::History.height()
+        );
+        for row in &rows {
+            let body = view
+                .targets
+                .iter()
+                .find(|t| t.action == Intent::Run(Action::Paste(row.id.clone())))
+                .unwrap();
+            let more = view
+                .targets
+                .iter()
+                .find(|t| t.action == Intent::More(row.id.clone()))
+                .unwrap();
+            assert_eq!(body.area.0 + body.area.2, more.area.0);
+            assert_eq!(body.area.3, ROW_H);
+            assert_eq!(more.area.0 + more.area.2 / 2, HISTORY_W - ICON_CENTER);
+            assert!(body.title.starts_with(row.buttons[0].0));
+        }
         assert_eq!(view.targets.len(), 2 + 2 * rows.len());
         check_targets(&view, HISTORY_BASE + ROW_H * rows.len() as i32);
         unsafe {

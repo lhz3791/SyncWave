@@ -15,15 +15,25 @@ use std::sync::Arc;
 pub(crate) use platform::run;
 
 // 托盘菜单按逻辑像素布局，历史列表和设备设置共享菜单宽度。
-const PANEL_W: i32 = 328;
+const PANEL_W: i32 = if cfg!(target_os = "macos") { 328 } else { 360 };
+#[cfg(any(target_os = "linux", windows))]
+const DRAG_HEIGHT: i32 = 12;
 #[cfg(not(target_os = "linux"))]
-const PANEL_H: i32 = 252;
+const PANEL_H: i32 = if cfg!(windows) { 276 } else { 252 };
 #[cfg(not(target_os = "linux"))]
 const SETTINGS_WIDTH: i32 = PANEL_W;
 #[cfg(not(target_os = "linux"))]
-const SETTINGS_HEIGHT: i32 = 152;
+const SETTINGS_HEIGHT: i32 = if cfg!(windows) { 176 } else { 152 };
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const SYMBOL_SIZE: i32 = 14;
+const PENDING_ICON: &[u8] = include_bytes!("symbols/pending.png");
+
+// All dimensions are in the display backend's own coordinate system.
+#[cfg(any(target_os = "linux", windows))]
+fn centered_origin(area: (i32, i32, i32, i32), width: i32, height: i32) -> (i32, i32) {
+    let (x, y, w, h) = area;
+    (x + (w - width).max(0) / 2, y + (h - height).max(0) / 2)
+}
 
 impl DevicePlatform {
     fn symbol(self) -> &'static [u8] {
@@ -139,4 +149,15 @@ impl Drop for Discovery {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+#[test]
+fn panel_centers_in_the_selected_work_area() {
+    assert_eq!(centered_origin((0, 0, 1920, 1032), 330, 406), (795, 313));
+    assert_eq!(
+        centered_origin((-1024, 32, 1024, 736), 328, 263),
+        (-676, 268)
+    );
+    assert_eq!(centered_origin((200, 10, 320, 400), 330, 406), (200, 10));
 }

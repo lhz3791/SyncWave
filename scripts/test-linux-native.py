@@ -171,33 +171,111 @@ def smoke(exe, home, language):
         # Ubuntu AppIndicators sends Activate on double-click.
         sni.Activate(90, 35)
         wait_for(app, lambda: windows() == 1)
+
+        def mouse(*args):
+            return subprocess.check_output(['xdotool', *args], timeout=4, text=True)
+
+        def window_geometry(window):
+            geometry = dict(
+                line.split('=')
+                for line in mouse('getwindowgeometry', '--shell', window).splitlines()
+            )
+            return {key: int(value) for key, value in geometry.items()}
+
+        def panel_geometry():
+            panel = mouse('search', '--onlyvisible', '--name', '^SyncWave$').strip()
+            return panel, window_geometry(panel)
+
+        sw, sh = map(int, mouse('getdisplaygeometry').split())
+
+        def assert_centered(geometry):
+            assert abs(2 * geometry['X'] + geometry['WIDTH'] - sw) <= 1, geometry
+            assert abs(2 * geometry['Y'] + geometry['HEIGHT'] - sh) <= 1, geometry
+
+        panel, geometry = panel_geometry()
+        assert_centered(geometry)
         for flag in ['--settings', '--history']:
             subprocess.run([exe, flag], env=env, timeout=6, check=True)
             time.sleep(0.2)
             assert windows() == 1
 
-        def mouse(*args):
-            return subprocess.check_output(['xdotool', *args], timeout=4, text=True)
+        # Moving the panel uses the top inset, leaving the search entry editable.
+        def drag(y):
+            mouse(
+                'mousemove', '--window', panel, str(geometry['WIDTH'] // 2), str(y),
+                'mousedown', '1', 'sleep', '0.1',
+                'mousemove_relative', '48', '24', 'sleep', '0.1', 'mouseup', '1',
+            )
+            return window_geometry(panel)
+
+        assert drag(28) == geometry
+        # Leave focus under Xvfb's normal pointer policy. Forcing keyboard
+        # focus here masks the temporary focus loss during a native move.
+        mouse('mousemove', '--window', panel, str(geometry['WIDTH'] // 2), '6', 'mousedown', '1')
+        try:
+            time.sleep(0.2)
+            assert windows() == 1, 'holding the drag handle closed the panel'
+        finally:
+            mouse('mouseup', '1')
+        assert window_geometry(panel) == geometry
+        moved = drag(6)
+        assert moved['X'] == geometry['X'] + 48 and moved['Y'] == geometry['Y'] + 24, moved
+        geometry = moved
+
+        # The filter list should open below the trigger, even after selecting
+        # an item halfway down the list. A combo box used to cover the trigger.
+        def filter_popup():
+            for window in mouse('search', '--onlyvisible', '--name', '^SyncWave').splitlines():
+                if window != panel:
+                    bounds = window_geometry(window)
+                    if bounds['HEIGHT'] > 100:
+                        return bounds
+            return None
+
+        def open_filter(x):
+            mouse('mousemove', '--window', panel, str(x), '28', 'click', '1')
+            wait_for(app, filter_popup)
+            popup = filter_popup()
+            assert popup['Y'] >= geometry['Y'] + 44, popup
+            assert popup['X'] + popup['WIDTH'] <= geometry['X'] + geometry['WIDTH'], popup
+            return popup
+
+        first = open_filter(geometry['WIDTH'] - 40)
+        # Links is the middle option. The two test entries are plain text.
+        mouse(
+            'mousemove',
+            str(first['X'] + first['WIDTH'] // 2),
+            str(first['Y'] + first['HEIGHT'] // 2),
+            'click',
+            '1',
+        )
+        wait_for(app, lambda: not filter_popup())
+        wait_for(app, lambda: window_geometry(panel)['HEIGHT'] != geometry['HEIGHT'])
+        # The popup's left edge must still be inside the trigger, not the search box.
+        reopened = open_filter(first['X'] - geometry['X'] + 1)
+        for key in ('X', 'Y', 'WIDTH'):
+            assert reopened[key] == first[key], (first, reopened)
+        mouse('key', 'Escape')
+        wait_for(app, lambda: not filter_popup())
+        # Dismissing the menu keeps the filter. Click the empty state's reset.
+        assert window_geometry(panel)['HEIGHT'] != geometry['HEIGHT']
+        mouse('mousemove', '--window', panel, str(geometry['WIDTH'] // 2), '146', 'click', '1')
+        wait_for(app, lambda: window_geometry(panel)['HEIGHT'] == geometry['HEIGHT'])
 
         # Exercise the panel itself now that toggles and history are private.
-        panel = mouse('search', '--onlyvisible', '--name', '^SyncWave$').strip()
-        geometry = dict(
-            line.split('=')
-            for line in mouse('getwindowgeometry', '--shell', panel).splitlines()
-        )
         mouse(
             'mousemove',
             '--window',
             panel,
-            '208',
-            str(int(geometry['HEIGHT']) - 78),
+            str(geometry['WIDTH'] - 44),
+            str(geometry['HEIGHT'] - 98),
             'click',
             '1',
         )
         settings = Path(home, 'settings.json')
         wait_for(app, lambda: json.loads(settings.read_text())['notify_on_text'])
         assert json.loads(settings.read_text())['receive_limit_gb'] == 12
-        mouse('mousemove', '--window', panel, '78', '104', 'click', '1')
+        mouse('mousemove', '--window', panel, '78', '126', 'click', '1')
         wait_for(app, lambda: windows() == 0)
         assert (
             subprocess.check_output(
@@ -206,8 +284,10 @@ def smoke(exe, home, language):
             == b'native-smoke'
         )
 
-        sni.SecondaryActivate(90, 35)
+        sni.SecondaryActivate(sw - 20, sh - 16)
         wait_for(app, lambda: windows() == 1)
+        _, geometry = panel_geometry()
+        assert_centered(geometry)
         sni.Activate(90, 35)
         wait_for(app, lambda: windows() == 0)
         sni.Activate(90, 35)

@@ -10,18 +10,19 @@ use gtk::{
     Align,
     Orientation::{Horizontal, Vertical},
 };
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 pub(super) struct History {
     search: gtk::SearchEntry,
-    category: gtk::ComboBoxText,
+    category: Cell<Filter>,
+    category_title: gtk::Label,
     scroll: gtk::ScrolledWindow,
     empty: gtk::Box,
     hint: gtk::Label,
     reset: gtk::Button,
 }
 
-fn with_history(f: impl FnOnce(&History, &[(Row, gtk::Box)], &Arc<Core>)) {
+fn with_history(f: impl FnOnce(&History, &[(Row, gtk::Widget)], &Arc<Core>)) {
     DESKTOP.with(|d| {
         let desktop = d.borrow();
         let Some(desktop) = desktop.as_ref() else {
@@ -60,20 +61,52 @@ impl History {
         search.set_max_length(180);
         search.connect_changed(|_| refilter());
         head.add(&search);
-        let category = gtk::ComboBoxText::new();
-        for (_, title) in Filter::tabs() {
-            category.append_text(title);
+        // The trigger and the menu need separate alignment. A ComboBox shares
+        // its renderer and positions the selected item over the trigger.
+        let category = gtk::MenuButton::new();
+        let caption = gtk::Box::new(Horizontal, 5);
+        let category_title = gtk::Label::new(Some(Filter::tabs()[0].1));
+        // Reserve the longest translated label so changing filters cannot move
+        // the trigger. The menu and trigger share the same outer width.
+        let labels = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        labels.add_widget(&category_title);
+        caption.add(&category_title);
+        caption.add(&super::symbol(include_bytes!("symbols/chevron.png")));
+        category.add(&caption);
+        let hint = tr("按类型筛选", "Filter by type");
+        category.set_tooltip_text(Some(hint));
+        if let Some(accessible) = category.accessible() {
+            accessible.set_name(hint);
         }
-        category.set_active(Some(0));
-        category.set_tooltip_text(Some(tr("按类型筛选", "Filter by type")));
-        category.connect_changed(|_| refilter());
+        let menu = gtk::Menu::new();
+        class(&menu, "clip-filters");
+        let widths = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        widths.add_widget(&category);
+        widths.add_widget(&menu);
+        menu.set_halign(Align::End);
+        menu.set_rect_anchor_dy(5);
+        menu.set_reserve_toggle_size(false);
+        for (kind, title) in Filter::tabs() {
+            let item = gtk::MenuItem::new();
+            let label = gtk::Label::new(Some(title));
+            labels.add_widget(&label);
+            item.add(&label);
+            item.connect_activate(move |_| {
+                with_history(|history, _, _| history.select_category(kind, title));
+            });
+            menu.append(&item);
+        }
+        menu.show_all();
+        category.set_popup(Some(&menu));
         head.add(&category);
 
         let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        // Overlay the native slider on the list inset without resizing the rows.
+        scroll.set_overlay_scrolling(true);
         scroll.set_propagate_natural_height(true);
-        scroll.set_max_content_height(196);
-        scroll.set_min_content_height(44);
+        scroll.set_max_content_height(5 * 42 + 10);
+        scroll.set_min_content_height(52);
         scroll.set_vexpand(true);
         class(list, "clip-list");
         scroll.add(list);
@@ -96,7 +129,7 @@ impl History {
         let entry = search.clone();
         reset.connect_clicked(move |_| {
             entry.set_text("");
-            all.set_active(Some(0));
+            with_history(|history, _, _| history.reset_category());
             all.grab_focus();
         });
         empty.add(&reset);
@@ -107,6 +140,14 @@ impl History {
             area.set_no_show_all(true);
         }
         // GTK 3 会隐藏获得焦点的搜索框的占位文字。
+        // Keep the placeholder visible without highlighting the filter on open.
+        window.connect_focus_visible_notify(|window| {
+            if window.gets_focus_visible() {
+                class(window, "keyboard-focus");
+            } else {
+                window.style_context().remove_class("keyboard-focus");
+            }
+        });
         category.grab_focus();
         let entry = search.clone();
         window.connect_key_press_event(move |_, e| {
@@ -132,12 +173,25 @@ impl History {
         });
         Self {
             search,
-            category,
+            category: Cell::new(Filter::All),
+            category_title,
             scroll,
             empty,
             hint,
             reset,
         }
+    }
+
+    fn select_category(&self, kind: Filter, title: &str) {
+        if self.category.replace(kind) != kind {
+            self.category_title.set_text(title);
+            refilter();
+        }
+    }
+
+    fn reset_category(&self) {
+        let (kind, title) = Filter::tabs()[0];
+        self.select_category(kind, title);
     }
 
     pub(super) fn focus_search(&self) {
@@ -148,20 +202,16 @@ impl History {
         if !self.search.text().is_empty() {
             self.search.set_text("");
             true
-        } else if self.category.active() != Some(0) {
-            self.category.set_active(Some(0));
+        } else if self.category.get() != Filter::All {
+            self.reset_category();
             true
         } else {
             false
         }
     }
 
-    pub(super) fn filter(&self, rows: &[(Row, gtk::Box)]) {
-        let filter = self
-            .category
-            .active()
-            .and_then(|i| Filter::tabs().get(i as usize).map(|(kind, _)| *kind))
-            .unwrap_or(Filter::All);
+    pub(super) fn filter(&self, rows: &[(Row, gtk::Widget)]) {
+        let filter = self.category.get();
         let query = self.search.text().trim().to_lowercase();
         let mut n = 0;
         for (row, widget) in rows {
@@ -244,9 +294,6 @@ fn more(core: &Arc<Core>, row: &Row) -> gtk::MenuButton {
             };
             let item = gtk::Button::new();
             class(&item, "clip-action");
-            if matches!(action, Action::Delete(_)) {
-                class(&item, "clip-delete");
-            }
             let content = gtk::Box::new(Horizontal, 8);
             content.add(&icon(symbol, 16));
             content.add(&gtk::Label::new(Some(title)));
@@ -269,10 +316,13 @@ fn more(core: &Arc<Core>, row: &Row) -> gtk::MenuButton {
     more
 }
 
-pub(super) fn item(core: &Arc<Core>, row: &Row, scale: i32) -> gtk::Box {
+pub(super) fn item(core: &Arc<Core>, row: &Row, scale: i32) -> gtk::EventBox {
+    let area = gtk::EventBox::new();
+    area.add_events(gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
     let line = gtk::Box::new(Horizontal, 0);
     class(&line, "clip-row");
-    let body = gtk::Box::new(Horizontal, 8);
+    area.add(&line);
+    let body = gtk::Box::new(Horizontal, 10);
     body.add(&preview(row, scale));
     let title = super::label(&row.title);
     if matches!(
@@ -284,34 +334,58 @@ pub(super) fn item(core: &Arc<Core>, row: &Row, scale: i32) -> gtk::Box {
     body.add(&title);
     let preview = format!("{}\n{}", row.title, row.detail);
     let more = more(core, row);
-    if row.kind.pending() {
-        class(&body, "clip-pending");
-        body.set_tooltip_text(Some(&preview));
-        line.add(&body);
-        if let Some((title, action @ Action::Paste(_))) = row.buttons.first() {
-            let download = super::button(core, Page::History, title, action.clone());
-            class(&download, "clip-download");
-            download.set_valign(Align::Center);
-            line.add(&download);
+    // Keep one fixed action slot. Entering the cloud directly must not
+    // change the action under the pointer. Entering the body reveals More
+    // until the pointer leaves the row, including the trip to the menu.
+    let slot = gtk::Stack::new();
+    slot.set_valign(Align::Center);
+    let line_ref = line.downgrade();
+    let slot_ref = slot.downgrade();
+    let update_slot = move || {
+        if let (Some(line), Some(slot)) = (line_ref.upgrade(), slot_ref.upgrade()) {
+            let style = line.style_context();
+            let show_more = style.has_class("clip-reveal")
+                || style.has_class("clip-focus")
+                || style.has_class("clip-open");
+            if slot.child_by_name("cloud").is_some() {
+                slot.set_visible_child_name(if show_more { "more" } else { "cloud" });
+            }
         }
-    } else {
+    };
+    let line_ref = line.downgrade();
+    let refresh = update_slot.clone();
+    more.connect_active_notify(move |button| {
+        if let Some(line) = line_ref.upgrade() {
+            if button.is_active() {
+                class(&line, "clip-open");
+            } else {
+                line.style_context().remove_class("clip-open");
+            }
+            refresh();
+        }
+    });
+    if let Some((title, action @ Action::Paste(_))) = row.buttons.first() {
         let copy = gtk::Button::new();
         class(&copy, "clip-copy");
         copy.set_hexpand(true);
         if let Some(accessible) = copy.accessible() {
-            accessible.set_name(&tr_format!("复制：{}", "Copy: {}", row.title));
+            accessible.set_name(&format!("{title}: {}", row.title));
         }
-        copy.set_tooltip_text(Some(&tr_format!(
-            "点击复制\n{}",
-            "Click to copy\n{}",
-            preview
-        )));
+        let hint = if row.kind.pending() {
+            tr("点击下载并复制", "Click to download and copy")
+        } else {
+            tr("点击复制", "Click to copy")
+        };
+        copy.set_tooltip_text(Some(&format!("{hint}\n{preview}")));
         copy.add(&body);
         let core = core.clone();
-        let id = row.id.clone();
+        let action = action.clone();
+        let pending = row.kind.pending();
         copy.connect_clicked(move |_| {
-            commands::perform(&core, Page::History, Action::Paste(id.clone()));
-            super::post(super::Event::Dismiss);
+            commands::perform(&core, Page::History, action.clone());
+            if !pending {
+                super::post(super::Event::Dismiss);
+            }
         });
         let menu = more.clone();
         copy.connect_button_press_event(move |_, e| {
@@ -321,8 +395,72 @@ pub(super) fn item(core: &Arc<Core>, row: &Row, scale: i32) -> gtk::Box {
             }
             glib::Propagation::Proceed
         });
+        if row.awaiting_download() {
+            let cloud = gtk::Button::new();
+            class(&cloud, "clip-cloud");
+            cloud.set_can_focus(false);
+            cloud.set_tooltip_text(Some(hint));
+            if let Some(accessible) = cloud.accessible() {
+                accessible.set_name(title);
+            }
+            cloud.add(&super::symbol(crate::native::PENDING_ICON));
+            let target = copy.downgrade();
+            cloud.connect_clicked(move |_| {
+                if let Some(copy) = target.upgrade() {
+                    copy.emit_clicked();
+                }
+            });
+            slot.add_named(&cloud, "cloud");
+            let refresh = update_slot.clone();
+            copy.connect_enter_notify_event(move |copy, _| {
+                if let Some(line) = copy.parent() {
+                    class(&line, "clip-reveal");
+                    refresh();
+                }
+                glib::Propagation::Proceed
+            });
+        }
         line.add(&copy);
+    } else {
+        // A download in progress has no Paste action.
+        class(&body, "clip-pending");
+        body.set_tooltip_text(Some(&preview));
+        line.add(&body);
     }
-    line.add(&more);
-    line
+    slot.add_named(&more, "more");
+    slot.show_all();
+    line.add(&slot);
+    update_slot();
+    let body = &line.children()[0];
+    for child in [body, more.upcast_ref()] {
+        let line_ref = line.downgrade();
+        let refresh = update_slot.clone();
+        child.connect_has_focus_notify(move |child| {
+            if let Some(line) = line_ref.upgrade() {
+                if child.has_focus() {
+                    class(&line, "clip-focus");
+                    refresh();
+                } else {
+                    line.style_context().remove_class("clip-focus");
+                    // Wait for Tab to move from the body to More before hiding it.
+                    glib::idle_add_local_once(refresh.clone());
+                }
+            }
+        });
+    }
+    area.connect_enter_notify_event(|area, _| {
+        class(area, "clip-hover");
+        glib::Propagation::Proceed
+    });
+    area.connect_leave_notify_event(move |area, event| {
+        if event.detail() != gdk::NotifyType::Inferior {
+            area.style_context().remove_class("clip-hover");
+            if let Some(line) = area.child() {
+                line.style_context().remove_class("clip-reveal");
+                update_slot();
+            }
+        }
+        glib::Propagation::Proceed
+    });
+    area
 }

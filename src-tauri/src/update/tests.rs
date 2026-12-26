@@ -141,6 +141,7 @@ async fn openssl_publisher_matches_client() {
     }
     let mut sign = invoke("sign", &folder);
     sign.env("SYNCWAVE_UPDATE_REPO", "example/project")
+        .env_remove("SYNCWAVE_SKIP_MACOS")
         .env("GITHUB_REF_NAME", format!("v{CURRENT}"))
         .env("SYNCWAVE_UPDATE_PUBLIC_KEY", key)
         .env(
@@ -162,6 +163,32 @@ async fn openssl_publisher_matches_client() {
         let asset = &manifest.files[&name];
         asset.validate().unwrap();
         asset.verify_file(&folder.join(name)).await.unwrap();
+    }
+
+    std::fs::remove_file(folder.join("update.json")).unwrap();
+    std::fs::remove_file(folder.join("SHA256SUMS")).unwrap();
+    let dmg = folder.join(Package::Dmg("arm64").filename(CURRENT));
+    sign.env("SYNCWAVE_SKIP_MACOS", "true");
+    assert!(!sign.output().unwrap().status.success());
+    std::fs::remove_file(dmg).unwrap();
+    sign.env_remove("SYNCWAVE_SKIP_MACOS");
+    assert!(!sign.output().unwrap().status.success());
+    sign.env("SYNCWAVE_SKIP_MACOS", "true");
+    assert!(sign.status().unwrap().success());
+    let bytes = std::fs::read(folder.join("update.json")).unwrap();
+    let manifest = src.verify(&bytes, "0.0.0").unwrap().unwrap();
+    assert_eq!(manifest.files.len(), 4);
+    for package in [
+        Package::Deb("amd64"),
+        Package::Rpm("x86_64"),
+        Package::Windows,
+        Package::Portable,
+    ] {
+        let name = package.filename(CURRENT);
+        manifest.files[&name]
+            .verify_file(&folder.join(name))
+            .await
+            .unwrap();
     }
 }
 

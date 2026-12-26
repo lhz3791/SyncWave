@@ -1,13 +1,13 @@
 <div align="center">
   <img src="src-tauri/icons/128x128.png" width="84" height="84" alt="SyncWave 同频" />
   <h1>SyncWave · 同频</h1>
-  <p><strong>一处复制，处处粘贴。</strong><br />适用于 Windows、Linux 和 macOS 的原生跨设备剪贴板。</p>
+  <p><strong>一处复制，处处粘贴。</strong><br />跨设备同步文本与截图，需要文件时再下载。</p>
   <p><a href="./README.md">English</a> · <strong>简体中文</strong></p>
   <p>
-    <a href="https://github.com/lhz3791/SyncWave/releases/latest"><img src="https://img.shields.io/github/v/release/lhz3791/SyncWave?style=flat-square&color=2563eb&label=Release" alt="最新版本" /></a>
+    <a href="https://github.com/lhz3791/SyncWave/releases/latest"><img src="https://img.shields.io/github/v/release/lhz3791/SyncWave?style=flat-square&color=525252&label=Release" alt="最新版本" /></a>
     <a href="https://github.com/lhz3791/SyncWave/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/lhz3791/SyncWave/build.yml?branch=main&style=flat-square&label=CI" alt="持续集成" /></a>
-    <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-475569?style=flat-square" alt="支持平台" />
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-16a34a?style=flat-square" alt="MIT 许可证" /></a>
+    <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-525252?style=flat-square" alt="支持平台" />
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-525252?style=flat-square" alt="MIT 许可证" /></a>
   </p>
   <p>
     <a href="#下载安装">下载安装</a> · <a href="#快速上手">快速上手</a> ·
@@ -16,10 +16,9 @@
   </p>
 </div>
 
-<br />
-
 <p align="center">
-  <img src="design/preview-dark.png" width="352" alt="SyncWave 在 Linux 上的托盘菜单，使用模拟数据" />
+  <img src="design/preview-dark.png" width="344" alt="中文深色面板，云朵标记待下载文件" />
+  <img src="design/preview-light.png" width="344" alt="英文浅色面板，悬停显示更多操作" />
 </p>
 
 ## 为什么选择 SyncWave？
@@ -27,38 +26,42 @@
 在笔记本上截一张图，直接粘贴到台式机的聊天窗口。复制整个项目文件夹时，只让需要它的电脑下载。SyncWave 常驻系统托盘，无需注册账号，也不用搭建剪贴板服务器。
 
 - **文本、图片自动同步。** 复制后，在另一台电脑的应用里直接粘贴，无需打开传输窗口。
-- **文件、文件夹按需下载。** 已配对的电脑先收到文件信息，点击下载才传输内容。下载完成前请保持发送端在线。
+- **文件、文件夹按需下载。** 已配对的电脑先收到文件信息，点击对应记录才传输内容。下载完成前请保持发送端在线。
 - **三端原生界面。** Rust 和 Tokio 负责同步，Windows 使用 Win32，Linux 使用 GTK 3，macOS 使用 AppKit。无需 WebView 或 Node.js。
 
 ## 下载安装
 
-前往 **[GitHub Releases](https://github.com/lhz3791/SyncWave/releases/latest)** 下载对应平台的安装包。Linux 用户可在下载目录执行下表中的命令。
+**[v0.1.5 · Windows 和 Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.5)** · [更新记录](./CHANGELOG.md)
+
+点击下表中的文件名即可下载。Linux 用户请在下载目录执行对应命令。
 
 | 平台 | 安装包 | 安装方式 |
 | --- | --- | --- |
-| Debian / Ubuntu · x64 | `syncwave_*_amd64.deb` | `sudo apt install ./syncwave_*_amd64.deb` |
-| Fedora · x64 | `syncwave-*-1.x86_64.rpm` | `sudo dnf install ./syncwave-*-1.x86_64.rpm` |
-| Windows 10 / 11 · x64 | `SyncWave_*_x64-setup.exe` | 双击安装，仅对当前用户生效 |
-| Windows 便携版 · x64 | `SyncWave_portable.exe` | 直接运行 |
-| macOS · Apple Silicon | `SyncWave_*_arm64.dmg` | 将 SyncWave 拖入「应用程序」 |
+| Debian / Ubuntu · x64 | [`syncwave_0.1.5_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/syncwave_0.1.5_amd64.deb) | `sudo apt install ./syncwave_0.1.5_amd64.deb` |
+| Fedora · x64 | [`syncwave-0.1.5-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/syncwave-0.1.5-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.5-1.x86_64.rpm` |
+| Windows 10 / 11 · x64 | [`SyncWave_0.1.5_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/SyncWave_0.1.5_x64-setup.exe) | 双击安装，仅对当前用户生效 |
+| Windows 便携版 · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/SyncWave_portable.exe) | 直接运行 |
+| macOS · Apple Silicon · v0.1.3 | [`SyncWave_0.1.3_arm64.dmg`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.3/SyncWave_0.1.3_arm64.dmg) | 将 SyncWave 拖入「应用程序」 |
 
 Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘。GNOME 用户可启用 AppIndicator 扩展。Wayland 剪贴板依赖合成器支持 data-control，否则会尝试 X11。每次启动时，SyncWave 根据系统语言选择界面语言。中文系统使用简体中文，其他情况默认使用英文。
 
-> 首次下载请对照 `SHA256SUMS` 核验文件。更新清单有独立签名，但 RPM 未做 GPG 签名，Windows 未做 Authenticode 签名，macOS 使用临时签名、未公证。Windows 和 macOS 已通过原生 CI 构建与测试，桌面安装与交互仍待实机验证。
+> 请对照对应版本的 `SHA256SUMS` 校验文件。更新清单有独立签名。RPM 未做 GPG 签名，Windows 未做 Authenticode 签名。macOS 沿用 [v0.1.3](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.3) 的安装包，应用使用临时签名，未经公证。
 
 ## 快速上手
 
 1. 在两台电脑上启动 SyncWave，点击托盘图标展开紧凑面板（使用 Ubuntu AppIndicators 时请双击）。两台电脑应在同一局域网，或都已连接 Tailscale 并开启相应的发现选项。
 2. 点击设备栏右侧带信号波纹的电脑图标查找设备。悬停在图标上查看电脑名称，点击目标电脑的图标并选择配对。核对两边显示的 6 位 PIN，完全一致再确认。
-3. 开启 **自动同步**。复制文本或截图后，在另一台电脑上直接粘贴。传文件时，先在接收端展开托盘菜单，点击 **下载并复制**，再粘贴到目标目录。
+3. 开启 **自动同步**。复制文本或截图后，在另一台电脑上直接粘贴。传文件时，在接收端的托盘菜单中点击文件记录，下载完成后粘贴到目标目录。
 
 **托盘图标** — 右键菜单仅含 **退出**。使用 Ubuntu AppIndicators 时，左键单击也会显示 **退出**，双击或点击鼠标中键可打开紧凑面板。
+
+**移动面板** — 在 Windows 和 Linux 上，按住搜索框上方的灰色短横线即可拖动。点击右侧的「全部」，可按文本、链接、图片或文件筛选历史。
 
 **外观** — 面板默认跟随系统的浅色或深色设置。在 GNOME 中切换外观时，已打开的面板会同步更新。
 
 **接收目录** — 点击菜单左下角的文件夹图标打开目录，悬停可查看完整路径。
 
-**再次复制** — 点击菜单中已保存在本机的记录即可复制并收起菜单。点击右侧的 **⋯** 可查看时间和来源、重新同步、打开已下载文件所在的目录或删除记录。
+**再次复制** — 点击菜单中已保存在本机的记录即可复制并收起菜单。右侧云朵表示尚未下载，点击云朵或该行即可下载并复制。鼠标移到内容上时，云朵会换成 **⋯**。点击 **⋯** 可查看时间和来源、重新同步、打开已下载文件所在的目录或删除记录。
 
 **设备栏** — 亮色代表在线，灰色代表离线。点击最左侧的本机图标修改名称。两端均使用 v0.1.2 或更高版本时，已连接的设备会立即显示新名称，离线设备会在下次连接时更新。已有历史保留复制时的来源名称。
 
@@ -72,16 +75,9 @@ Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘�
 | 截图、图片内容 | 自动接收不超过 100 MiB 的原图。传输期间若有新的复制操作，旧图只进入历史。 |
 | 文件、文件夹，包括从文件管理器复制的图片文件 | 点击后才下载。接收目录默认上限 5 GB，超限时拒绝新下载，不删除已有文件。 |
 
-<table>
-  <tr>
-    <td width="50%"><img src="design/preview-light.png" alt="Linux 浅色界面" /><p align="center"><sub>浅色主题 · English</sub></p></td>
-    <td width="50%"><img src="design/preview-dark.png" alt="Linux 深色界面" /><p align="center"><sub>深色主题 · 简体中文</sub></p></td>
-  </tr>
-</table>
+**隐私与历史** —  只配对可信设备。传输过程加密，但本地历史和接收文件没有额外加密。**暂停同步仍会记录本机历史**，如需停止记录，请从托盘退出。历史最多 50 条，缓存默认上限 256 MiB。[安全说明](./SECURITY.md)
 
-**隐私与历史：** 只配对可信设备。传输过程加密，但本地历史和接收文件没有额外加密。**暂停同步仍会记录本机历史**，如需停止记录，请从托盘退出。历史最多 50 条，缓存默认上限 256 MiB。[安全说明](./SECURITY.md)
-
-**在线更新** — 展开托盘菜单时，SyncWave 会静默检查更新。版本号旁出现绿点时，点击版本号即可下载并启动升级。程序会验证更新清单的 Ed25519 签名、安装包大小和 SHA-256。Linux 系统安装需要授权，新版本在下次启动时生效。Windows 便携版和非标准 Linux 安装会打开已校验的安装包所在目录，供手动替换或安装。
+**在线更新** — 展开托盘菜单时，SyncWave 会静默检查更新。版本号旁出现圆点时，点击版本号即可下载并启动升级。程序会验证更新清单的 Ed25519 签名、安装包大小和 SHA-256。Linux 系统安装需要授权，新版本在下次启动时生效。Windows 便携版和非标准 Linux 安装会打开已校验的安装包所在目录，供手动替换或安装。
 
 ## 快捷键
 

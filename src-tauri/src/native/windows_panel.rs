@@ -4,11 +4,15 @@
 use super::draw::{button_proc, Area, Canvas, Icon, Theme};
 use super::*;
 use crate::commands::{Filter, RowKind};
-use crate::native::{settings_icon, PANEL_W};
+use crate::native::{settings_icon, DRAG_HEIGHT, PANEL_W};
 use std::{collections::HashMap, path::PathBuf};
 use windows_sys::Win32::UI::{
-    Controls::{SetScrollInfo, EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETSEL},
-    Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus},
+    Controls::{
+        SetScrollInfo, EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE,
+    },
+    Input::KeyboardAndMouse::{
+        EnableWindow, GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
+    },
 };
 
 const EDIT: usize = 10;
@@ -18,12 +22,20 @@ const TOAST: usize = 1;
 // The parent popup owns and destroys both child windows before dropping their canvases.
 const HISTORY_W: i32 = PANEL_W;
 const SETTINGS_W: i32 = crate::native::SETTINGS_WIDTH;
-const ROW_H: i32 = 36;
-const DEVICE_SLOTS: usize = ((SETTINGS_W - 104) / 32) as usize;
-const HISTORY_TOP: i32 = 48;
-const HISTORY_BASE: i32 = HISTORY_TOP + 24; // plus the visible history rows
+const INSET: i32 = 20;
+const ROW_H: i32 = 42;
+const DEVICE_SLOTS: usize = ((SETTINGS_W - 2 * INSET - 68) / 32) as usize;
+const HEADER_H: i32 = 56;
+const LIST_PAD: i32 = 5;
+const HISTORY_TOP: i32 = HEADER_H + LIST_PAD;
+const HISTORY_BASE: i32 = HISTORY_TOP + LIST_PAD;
+// Match the device and footer icon centers across both panel sections.
+const ICON_CENTER: i32 = INSET + 14;
+const TITLE_X: i32 = ICON_CENTER + 20;
+const ROW_INSET: i32 = INSET - 6;
+pub(super) const MIN_HISTORY_HEIGHT: i32 = HISTORY_BASE + ROW_H;
 const DEVICE_TOP: i32 = 0;
-const DEVICE_SPACE: i32 = 46;
+const DEVICE_SPACE: i32 = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Intent {
@@ -88,6 +100,38 @@ unsafe fn tooltip(button: HWND, title: &str) -> Option<(HWND, Vec<u16>)> {
     Some((tip, text))
 }
 
+// Layout is in logical pixels. Dragging uses physical pixels relative to the
+// scrollbar child, including when the pointer leaves its bounds.
+#[derive(Clone, Copy)]
+struct Thumb {
+    start: i32,
+    length: i32,
+    travel: i32,
+    last: usize,
+}
+
+impl Thumb {
+    fn new(track: i32, visible: usize, total: usize, top: usize) -> Self {
+        debug_assert!(total > visible);
+        let last = total - visible;
+        let length = (track * visible as i32 / total as i32).clamp(18, track - 1);
+        let travel = track - length;
+        let start = (travel as usize * top + last / 2) / last;
+        Self {
+            start: start as i32,
+            length,
+            travel,
+            last,
+        }
+    }
+
+    fn row(self, offset: i32) -> usize {
+        let travel = px(self.travel) as usize;
+        let offset = offset.clamp(0, travel as i32) as usize;
+        (offset * self.last + travel / 2) / travel
+    }
+}
+
 pub(super) struct Panel {
     pub hwnd: HWND,
     page: Page,
@@ -96,6 +140,10 @@ pub(super) struct Panel {
     edit: HWND,
     original_name: Option<String>,
     scrollbar: HWND,
+    thumb: Option<Thumb>,
+    drag: Option<i32>,
+    more_area: Option<Area>,
+    cloud_press: Option<HWND>,
     buttons: Vec<Button>,
     rows: Vec<Row>,
     filter: Filter,
@@ -172,8 +220,15 @@ impl Panel {
             DestroyWindow(hwnd);
             return Err(err);
         }
-        SendMessageW(edit, WM_SETFONT, canvas.body as _, 0);
+        SetWindowSubclass(scrollbar, Some(draw::scrollbar_proc), 1, 0);
+        SendMessageW(edit, WM_SETFONT, canvas.font as _, 0);
         if !settings {
+            SendMessageW(
+                edit,
+                EM_SETMARGINS,
+                (EC_LEFTMARGIN | EC_RIGHTMARGIN) as _,
+                0,
+            );
             SendMessageW(edit, EM_SETLIMITTEXT, 180, 0);
             let hint = wide(tr("搜索内容或设备", "Search clips or devices"));
             SendMessageW(edit, EM_SETCUEBANNER, 1, hint.as_ptr() as _);
@@ -184,8 +239,12 @@ impl Panel {
             canvas,
             edit,
             scrollbar,
+            thumb: None,
+            drag: None,
             original_name: None,
             thumbs: HashMap::new(),
+            more_area: None,
+            cloud_press: None,
             buttons: vec![],
             rows: vec![],
             filter: Filter::All,
@@ -303,7 +362,6 @@ impl Panel {
                 count,
                 rows,
                 &mut self.thumbs,
-                &self.status,
             );
         }
         if let Some(rect) = view.field {
@@ -318,7 +376,14 @@ impl Panel {
             } else {
                 self.visible as i32 * ROW_H
             };
-            Area(width - 15, y, 13, track - 4).place(self.scrollbar);
+            let thumb = Thumb::new(track - 4, self.visible, count, self.top);
+            self.thumb = Some(thumb);
+            Area(width - 15, y + 2, 13, track - 4).place(self.scrollbar);
+            view.c.pill(
+                Area(width - 10, y + 2 + thumb.start, 4, thumb.length),
+                view.c.t.off,
+                None,
+            );
             let info = SCROLLINFO {
                 cbSize: size_of::<SCROLLINFO>() as _,
                 fMask: SIF_POS | SIF_PAGE | SIF_RANGE,
@@ -328,12 +393,21 @@ impl Panel {
                 nPos: self.top as i32,
                 nTrackPos: 0,
             };
-            SetScrollInfo(self.scrollbar, SB_CTL, &info, 1);
+            SetScrollInfo(self.scrollbar, SB_CTL, &info, 0);
             ShowWindow(self.scrollbar, SW_SHOWNA);
         } else {
+            self.thumb = None;
+            self.drag = None;
+            if GetCapture() == self.scrollbar {
+                ReleaseCapture();
+            }
             ShowWindow(self.scrollbar, SW_HIDE);
         }
         self.reconcile(view.targets);
+        self.more_area = None;
+        if !settings {
+            self.update_more(false);
+        }
         RedrawWindow(
             self.hwnd,
             null(),
@@ -342,17 +416,88 @@ impl Panel {
         );
     }
 
+    fn cloud_visible(&self, target: &Target) -> bool {
+        let Intent::More(id) = &target.action else {
+            return false;
+        };
+        Some(target.area) != self.more_area
+            && self
+                .rows
+                .iter()
+                .any(|row| &row.id == id && row.awaiting_download())
+    }
+
+    // Keep every native target in the tab order. Repaint only the previous
+    // and current row, without rebuilding or shifting the list.
+    unsafe fn update_more(&mut self, keyboard: bool) {
+        let mut point: POINT = zeroed();
+        let on_list = GetCursorPos(&mut point) != 0
+            && ScreenToClient(self.hwnd, &mut point) != 0
+            && (px(ROW_INSET)..px(HISTORY_W - ROW_INSET)).contains(&point.x);
+        let focus = GetFocus();
+        let focused = self.buttons.iter().find(|b| b.hwnd == focus).map(|b| {
+            let Area(_, y, _, h) = b.target.area;
+            px(y + h / 2)
+        });
+        let at_y = |y: i32| {
+            self.buttons.iter().find(|b| {
+                let top = b.target.area.1 - (ROW_H - 32) / 2;
+                matches!(b.target.action, Intent::More(_))
+                    && (px(top)..px(top + ROW_H)).contains(&y)
+            })
+        };
+        // Entering the trailing slot directly keeps a visible cloud clickable.
+        // Once the body has revealed More, keep it until the pointer leaves.
+        let hover = on_list
+            .then(|| at_y(point.y + GetScrollPos(self.hwnd, SB_VERT)))
+            .flatten()
+            .filter(|b| point.x < px(b.target.area.0) || !self.cloud_visible(&b.target))
+            .map(|b| b.target.area);
+        let focus = focused.and_then(at_y).map(|b| b.target.area);
+        let next = if keyboard {
+            focus.or(hover)
+        } else {
+            hover.or(focus)
+        };
+        if next == self.more_area {
+            return;
+        }
+        for b in &self.buttons {
+            let area = b.target.area;
+            if Some(area) != next && Some(area) != self.more_area {
+                continue;
+            }
+            let Intent::More(id) = &b.target.action else {
+                continue;
+            };
+            let Some(row) = self.rows.iter().find(|row| &row.id == id) else {
+                continue;
+            };
+            let y = area.1 - (ROW_H - 32) / 2;
+            view::draw_row(&self.canvas, row, y, &self.thumbs, Some(area) == next);
+            let mut dirty = Area(0, y, HISTORY_W, ROW_H).pixels();
+            OffsetRect(&mut dirty, 0, -GetScrollPos(self.hwnd, SB_VERT));
+            RedrawWindow(
+                self.hwnd,
+                &dirty,
+                null_mut(),
+                RDW_INVALIDATE | RDW_ALLCHILDREN,
+            );
+        }
+        self.more_area = next;
+    }
+
     // Keep focus and accessibility names on unchanged controls. Replaced buttons
     // get fresh HWNDs, so a queued click cannot apply to a different entry.
     unsafe fn reconcile(&mut self, targets: Vec<Target>) {
         let mut old = std::mem::take(&mut self.buttons);
         for target in targets {
-            let icon = self.page == Page::Settings
-                && match &target.action {
-                    Intent::More(_) | Intent::Rename => true,
-                    Intent::Run(a) => settings_icon(a).is_some(),
-                    _ => false,
-                };
+            let icon = match &target.action {
+                Intent::Rename => true,
+                Intent::More(_) => self.page == Page::Settings,
+                Intent::Run(a) => settings_icon(a).is_some(),
+                _ => false,
+            };
             let (h, tip) = if let Some(i) = old.iter().position(|b| {
                 b.target.action == target.action && (!icon || b.target.title == target.title)
             }) {
@@ -379,7 +524,8 @@ impl Panel {
                 if h.is_null() {
                     continue;
                 }
-                SetWindowSubclass(h, Some(button_proc), 1, 0);
+                let row_body = matches!(target.action, Intent::Run(Action::Paste(_)));
+                SetWindowSubclass(h, Some(button_proc), 1, usize::from(row_body));
                 (
                     h,
                     if icon {
@@ -472,8 +618,8 @@ impl Panel {
                     AppendMenuW(menu, flags, i + 1, wide(title).as_ptr());
                 }
                 let mut point = POINT {
-                    x: px(HISTORY_W - 16),
-                    y: px(40) - GetScrollPos(self.hwnd, SB_VERT),
+                    x: px(HISTORY_W - INSET),
+                    y: px(HISTORY_TOP - 12) - GetScrollPos(self.hwnd, SB_VERT),
                 };
                 ClientToScreen(self.hwnd, &mut point);
                 let choice = TrackPopupMenu(
@@ -553,6 +699,90 @@ impl Panel {
     pub(super) unsafe fn message(&mut self, core: &Arc<Core>, msg: &MSG) -> bool {
         let history = self.page == Page::History;
         let key = msg.wParam;
+        if history && matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+            self.cloud_press = None;
+            if msg.hwnd == self.hwnd
+                && (0..px(DRAG_HEIGHT)).contains(&((msg.lParam >> 16) as i16 as i32))
+            {
+                // Let Windows move the parent popup using the original screen coordinates.
+                let point = (msg.pt.x as u16 as isize) | ((msg.pt.y as u16 as isize) << 16);
+                SendMessageW(
+                    GetParent(self.hwnd),
+                    WM_NCLBUTTONDOWN,
+                    HTCAPTION as usize,
+                    point,
+                );
+                return true;
+            }
+            if self
+                .buttons
+                .iter()
+                .any(|b| b.hwnd == msg.hwnd && self.cloud_visible(&b.target))
+            {
+                // Avoid focusing the menu button in the middle of a cloud click.
+                SetCapture(msg.hwnd);
+                self.cloud_press = Some(msg.hwnd);
+                return true;
+            }
+        }
+        if self.cloud_press == Some(msg.hwnd) && GetCapture() == msg.hwnd {
+            if msg.message == WM_MOUSEMOVE {
+                return true;
+            }
+            if msg.message == WM_LBUTTONUP {
+                self.cloud_press = None;
+                ReleaseCapture();
+                if WindowFromPoint(msg.pt) == msg.hwnd {
+                    if let Some(button) = self
+                        .buttons
+                        .iter()
+                        .find(|b| b.hwnd == msg.hwnd && self.cloud_visible(&b.target))
+                    {
+                        if let Intent::More(id) = &button.target.action {
+                            commands::perform(core, self.page, Action::Paste(id.clone()));
+                        }
+                    }
+                }
+                return true;
+            }
+        }
+        if history && matches!(msg.message, WM_MOUSEMOVE | WM_MOUSELEAVE | ROW_FOCUS) {
+            if msg.message == WM_MOUSEMOVE && msg.hwnd == self.hwnd {
+                draw::track_leave(self.hwnd);
+            }
+            self.update_more(msg.message == ROW_FOCUS);
+        }
+        if msg.hwnd == self.scrollbar {
+            if let Some(thumb) = self.thumb {
+                let y = (msg.lParam >> 16) as i16 as i32;
+                match msg.message {
+                    WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                        let start = px(thumb.start);
+                        if y < start {
+                            self.scroll(core, self.top.saturating_sub(self.visible));
+                        } else if y >= start + px(thumb.length) {
+                            self.scroll(core, self.top + self.visible);
+                        } else {
+                            SetCapture(self.scrollbar);
+                            self.drag = Some(y - start);
+                        }
+                        return true;
+                    }
+                    WM_MOUSEMOVE if GetCapture() == self.scrollbar => {
+                        if let Some(grab) = self.drag {
+                            self.scroll(core, thumb.row(y - grab));
+                        }
+                        return true;
+                    }
+                    WM_LBUTTONUP if GetCapture() == self.scrollbar => {
+                        self.drag = None;
+                        ReleaseCapture();
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
         match msg.message {
             COMMAND if msg.lParam as HWND == self.edit => {
                 if history && (key >> 16) as u32 == EN_CHANGE {

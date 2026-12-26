@@ -1,19 +1,45 @@
-.ds-history .clip-head { padding: 7px 10px; border-bottom: 1px solid @ds_line; }
-.ds-history .clip-head entry { background: transparent; padding: 0 4px; }
-.ds-history .clip-head button { background: transparent; padding: 4px; color: @ds_muted; }
-.ds-history .clip-head button:hover { background: alpha(@ds_ink, 0.06); }
-.ds-history .clip-list { padding: 3px 6px; }
-.ds-history .clip-row { min-height: 38px; }
-.ds-history button.clip-copy, .ds-history .clip-pending { padding: 4px 6px; }
-.ds-history button.clip-copy { background-color: transparent; }
-.ds-history button.clip-copy:hover { background-color: alpha(@ds_ink, 0.045); }
-.ds-history button.clip-copy:active { background-color: @ds_soft; }
-.ds-history button.clip-more { background-color: transparent; min-width: 32px; min-height: 32px; padding: 0; color: @ds_muted; }
-.ds-history button.clip-more:hover, .ds-history button.clip-more:checked { background-color: alpha(@ds_ink, 0.08); color: @ds_ink; }
-.ds-history button.clip-download { padding: 4px 6px; color: @ds_accent; background-color: @ds_soft; font-weight: 600; }
-.ds-history button.clip-download:hover { background-color: alpha(@ds_accent, 0.2); }
-.ds-history button.clip-action { padding: 8px 12px; background-color: transparent; }
-.ds-history button.clip-action:hover { background-color: alpha(@ds_ink, 0.08); }
-.ds-history button.clip-delete { color: @ds_danger; }
-.ds-history button.clip-delete:hover { background-color: alpha(#e5484d, 0.12); }
+.ds-history .clip-head { margin: 0 18px; padding: 0 0 9px; border-bottom: 1px solid @ds_line; }
+.ds-history .clip-head entry { background: transparent; padding: 0 5px; }
+.ds-history .clip-head entry image.left { margin-right: 12px; }
+.ds-history .clip-head button { padding: 4px 6px; color: @ds_muted; }
+.ds-window:not(.keyboard-focus) .clip-head button:focus:not(:hover):not(:checked) { background: transparent; }
+menu.clip-filters { padding: 4px; }
+menu.clip-filters menuitem {
+  min-height: 30px;
+  padding: 0 4px;
+  border-radius: 5px;
+  color: @ds_ink;
+}
+menu.clip-filters menuitem:hover { background: @ds_soft; color: @ds_ink; }
+.ds-history .clip-list { padding: 5px 12px; }
+/* One continuous highlight, including the space behind the row actions. */
+.ds-history .clip-row {
+  min-height: 42px;
+  padding-right: 4px;
+  border-radius: 8px;
+  transition: background-color 100ms ease-out;
+}
+.ds-history .clip-hover .clip-row, .ds-history .clip-row.clip-focus,
+.ds-history .clip-row.clip-open { background-color: @ds_soft; }
+.ds-history .clip-row button.clip-copy { background: transparent; }
+.ds-history button.clip-copy, .ds-history .clip-pending { padding: 4px 8px 4px 10px; }
+.ds-history button.clip-cloud, .ds-history button.clip-more { min-width: 32px; min-height: 32px; padding: 0; color: @ds_muted; }
+.ds-history button.clip-more {
+  opacity: 0;
+  border-radius: 9px;
+  transition: opacity 100ms ease-out, background-color 100ms ease-out;
+}
+.ds-history .clip-open button.clip-more,
+.ds-history .clip-hover button.clip-more,
+.ds-history .clip-focus button.clip-more { opacity: 1; }
+.ds-history button.clip-more:focus,
+.ds-history button.clip-more:hover,
+.ds-history button.clip-more:checked { opacity: 1; background-color: alpha(@ds_ink, 0.10); color: @ds_ink; }
+.ds-history button.clip-more:active { background-color: alpha(@ds_ink, 0.20); }
+.ds-history button.clip-action { padding: 8px 12px; }
 .ds-history .clip-empty { color: @ds_muted; }
+
+/* A theme's scroll shadow would duplicate the section rules. */
+.ds-history undershoot { background: none; box-shadow: none; }
+/* Keep the native slider without a divider along the history list. */
+.ds-history scrollbar.vertical { border: none; box-shadow: none; background: transparent; }

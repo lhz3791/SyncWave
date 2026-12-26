@@ -183,6 +183,13 @@ pub(crate) struct Row {
     pub buttons: Vec<(&'static str, Action)>,
 }
 
+impl Row {
+    // Once a download starts its progress replaces the pending marker.
+    pub fn awaiting_download(&self) -> bool {
+        self.kind.pending() && matches!(self.buttons.first(), Some((_, Action::Paste(_))))
+    }
+}
+
 // 原生标签与列表都是单行；禁止剪贴板内容引入 NUL、换行或双向覆盖控制符。
 pub(crate) fn line(text: &str) -> String {
     text.chars()
@@ -593,6 +600,29 @@ mod tests {
         assert!(!Filter::Text.includes(&row, "报告"));
         assert!(!Filter::All.includes(&row, "other"));
         assert!(row.kind.pending());
+    }
+
+    #[test]
+    fn download_marker_is_only_shown_before_a_transfer_starts() {
+        for kind in [
+            RowKind::Files { pending: true },
+            RowKind::Image { pending: true },
+        ] {
+            let mut row = Row {
+                kind,
+                id: "sample".into(),
+                title: String::new(),
+                detail: String::new(),
+                thumb: None,
+                buttons: vec![("Get & copy", Action::Paste("sample".into()))],
+            };
+            assert!(row.awaiting_download());
+            row.buttons = vec![("Delete", Action::Delete(row.id.clone()))];
+            assert!(!row.awaiting_download());
+            row.kind = RowKind::Files { pending: false };
+            row.buttons = vec![("Copy", Action::Paste(row.id.clone()))];
+            assert!(!row.awaiting_download());
+        }
     }
 
     #[test]
