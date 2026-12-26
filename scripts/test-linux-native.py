@@ -183,7 +183,8 @@ def smoke(exe, home, language):
             return {key: int(value) for key, value in geometry.items()}
 
         def panel_geometry():
-            panel = mouse('search', '--onlyvisible', '--name', '^SyncWave$').strip()
+            # xwininfo can see the panel before GTK has mapped it.
+            panel = mouse('search', '--sync', '--onlyvisible', '--name', '^SyncWave$').strip()
             return panel, window_geometry(panel)
 
         sw, sh = map(int, mouse('getdisplaygeometry').split())
@@ -225,9 +226,16 @@ def smoke(exe, home, language):
         # The filter list should open below the trigger, even after selecting
         # an item halfway down the list. A combo box used to cover the trigger.
         def filter_popup():
-            for window in mouse('search', '--onlyvisible', '--name', '^SyncWave').splitlines():
+            search = ('search', '--onlyvisible', '--name', '^SyncWave')
+            for window in mouse(*search).splitlines():
                 if window != panel:
-                    bounds = window_geometry(window)
+                    try:
+                        bounds = window_geometry(window)
+                    except subprocess.CalledProcessError:
+                        # Escape can destroy the popup between the two X11 requests.
+                        if window in mouse(*search).splitlines():
+                            raise
+                        continue
                     if bounds['HEIGHT'] > 100:
                         return bounds
             return None
@@ -262,12 +270,12 @@ def smoke(exe, home, language):
         mouse('mousemove', '--window', panel, str(geometry['WIDTH'] // 2), '146', 'click', '1')
         wait_for(app, lambda: window_geometry(panel)['HEIGHT'] == geometry['HEIGHT'])
 
-        # Exercise the panel itself now that toggles and history are private.
+        # Use the notification label so the click is independent of thumb animation.
         mouse(
             'mousemove',
             '--window',
             panel,
-            str(geometry['WIDTH'] - 44),
+            str(geometry['WIDTH'] // 2 + 40),
             str(geometry['HEIGHT'] - 98),
             'click',
             '1',
