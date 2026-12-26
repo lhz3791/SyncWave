@@ -31,16 +31,16 @@
 
 ## 下载安装
 
-**[v0.1.5 · Windows 和 Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.5)** · [更新记录](./CHANGELOG.md)
+**[v0.1.6 · Windows 和 Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.6)** · [更新记录](./CHANGELOG.md)
 
 点击下表中的文件名即可下载。Linux 用户请在下载目录执行对应命令。
 
 | 平台 | 安装包 | 安装方式 |
 | --- | --- | --- |
-| Debian / Ubuntu · x64 | [`syncwave_0.1.5_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/syncwave_0.1.5_amd64.deb) | `sudo apt install ./syncwave_0.1.5_amd64.deb` |
-| Fedora · x64 | [`syncwave-0.1.5-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/syncwave-0.1.5-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.5-1.x86_64.rpm` |
-| Windows 10 / 11 · x64 | [`SyncWave_0.1.5_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/SyncWave_0.1.5_x64-setup.exe) | 双击安装，仅对当前用户生效 |
-| Windows 便携版 · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/SyncWave_portable.exe) | 直接运行 |
+| Debian / Ubuntu · x64 | [`syncwave_0.1.6_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/syncwave_0.1.6_amd64.deb) | `sudo apt install ./syncwave_0.1.6_amd64.deb` |
+| Fedora · x64 | [`syncwave-0.1.6-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/syncwave-0.1.6-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.6-1.x86_64.rpm` |
+| Windows 10 / 11 · x64 | [`SyncWave_0.1.6_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/SyncWave_0.1.6_x64-setup.exe) | 双击安装，仅对当前用户生效 |
+| Windows 便携版 · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/SyncWave_portable.exe) | 直接运行 |
 | macOS · Apple Silicon · v0.1.3 | [`SyncWave_0.1.3_arm64.dmg`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.3/SyncWave_0.1.3_arm64.dmg) | 将 SyncWave 拖入「应用程序」 |
 
 Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘。GNOME 用户可启用 AppIndicator 扩展。Wayland 剪贴板依赖合成器支持 data-control，否则会尝试 X11。每次启动时，SyncWave 根据系统语言选择界面语言。中文系统使用简体中文，其他情况默认使用英文。

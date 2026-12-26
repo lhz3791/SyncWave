@@ -578,7 +578,10 @@ async fn install(
             let _ = std::fs::remove_file(dest);
         }
         Package::Windows => {
+            // The tray processes Quit asynchronously. Let setup wait for this
+            // process to exit, and keep running if setup fails to start.
             std::process::Command::new(dest)
+                .arg(format!("/UPDATEPID={}", std::process::id()))
                 .spawn()
                 .map_err(|e| tr_format!("无法打开安装器：{e}", "Cannot open the installer: {e}"))?;
             core.emit(Event::Quit);

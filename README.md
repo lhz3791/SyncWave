@@ -31,16 +31,16 @@ Take a screenshot on your laptop and paste it into a chat on your desktop. Copy 
 
 ## Download
 
-**[v0.1.5 for Windows and Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.5)** · [What changed](./CHANGELOG.md)
+**[v0.1.6 for Windows and Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.6)** · [What changed](./CHANGELOG.md)
 
 On Linux, run the install command from your download directory.
 
 | Platform | Package | Install |
 | --- | --- | --- |
-| Debian / Ubuntu · x64 | [`syncwave_0.1.5_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/syncwave_0.1.5_amd64.deb) | `sudo apt install ./syncwave_0.1.5_amd64.deb` |
-| Fedora · x64 | [`syncwave-0.1.5-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/syncwave-0.1.5-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.5-1.x86_64.rpm` |
-| Windows 10 / 11 · x64 | [`SyncWave_0.1.5_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/SyncWave_0.1.5_x64-setup.exe) | Run the per-user installer |
-| Windows portable · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.5/SyncWave_portable.exe) | Run directly |
+| Debian / Ubuntu · x64 | [`syncwave_0.1.6_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/syncwave_0.1.6_amd64.deb) | `sudo apt install ./syncwave_0.1.6_amd64.deb` |
+| Fedora · x64 | [`syncwave-0.1.6-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/syncwave-0.1.6-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.6-1.x86_64.rpm` |
+| Windows 10 / 11 · x64 | [`SyncWave_0.1.6_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/SyncWave_0.1.6_x64-setup.exe) | Run the per-user installer |
+| Windows portable · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/SyncWave_portable.exe) | Run directly |
 | macOS · Apple Silicon · v0.1.3 | [`SyncWave_0.1.3_arm64.dmg`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.3/SyncWave_0.1.3_arm64.dmg) | Drag SyncWave into Applications |
 
 Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, enable an AppIndicator extension. Wayland clipboard access requires data-control support; otherwise SyncWave tries X11. SyncWave reads the system language at each launch. Chinese locales use Simplified Chinese. All other locales default to English.

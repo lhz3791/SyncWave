@@ -1,6 +1,6 @@
 [package]
 name = "syncwave"
-version = "0.1.5"
+version = "0.1.6"
 description = "跨设备剪贴板同步：文本和图片自动同步，文件按需传输"
 publish = false
 license = "MIT"

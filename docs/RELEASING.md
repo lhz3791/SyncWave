@@ -36,6 +36,8 @@ python3 scripts/release.py keygen "$HOME/.config/syncwave-release/signing.pem"
    cargo test --locked --manifest-path src-tauri/Cargo.toml openssl_publisher -- --ignored
    ```
 
+   在隔离的 Windows 测试账户中启动上一版安装版，分别用带 `/UPDATEPID=<旧进程号>` 和不带参数的安装器测试覆盖安装。旧进程退出前应保留原文件，退出后应完成替换并只启动一个新实例。另测持续占用时取消安装，确认旧文件未变且仍能启动。
+
 2. Linux 打包机安装 `rpm`、`rpm2cpio`、`cpio`、`dpkg-dev` 后执行 `scripts/package-linux.sh all && scripts/test-linux-packages.sh`。正式清单必须包含 `syncwave_X.Y.Z_amd64.deb`、`syncwave-X.Y.Z-1.x86_64.rpm`、Windows 安装版和便携版。默认还须包含至少一个 macOS DMG。RPM 的 Release 固定为 `1`，需要修复时提升应用版本，切勿覆盖旧包。在 Fedora 上验证 `dnf install ./syncwave-X.Y.Z-1.x86_64.rpm`、`rpm -V syncwave`、托盘和窗口。清单签名不能替代发行版的 RPM GPG 签名。
 3. 仅对经过审查的提交创建同名 `vX.Y.Z` 标签。推送标签会触发 `.github/workflows/build.yml`。工作流从本次任务的产物构建独立目录，拒绝缺包、未知文件、标签不一致或公私钥不匹配。签名失败不生成草稿。手动运行工作流只构建，不签名、不发布。
 
