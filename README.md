@@ -11,23 +11,21 @@
   </p>
   <p>
     <a href="#download">Download</a> · <a href="#quick-start">Quick start</a> ·
-    <a href="#highlights">Highlights</a> · <a href="#keyboard-shortcuts">Shortcuts</a> ·
+    <a href="#highlights">Highlights</a> · <a href="#updates">Updates</a> · <a href="#keyboard-shortcuts">Shortcuts</a> ·
     <a href="#build-from-source">Build from source</a>
   </p>
 </div>
 
 <p align="center">
-  <img src="design/preview-light.png" width="344" alt="Light panel in English with row actions on hover" />
-  <img src="design/preview-dark.png" width="344" alt="Dark panel in Chinese with a cloud marking a pending file" />
+  <img src="design/preview-light.png" width="344" alt="Light Linux panel showing the actions button on the hovered entry" />
+  <img src="design/preview-dark.png" width="345" alt="Dark Windows panel with a cloud icon beside a file ready to download" />
+  <br />
+  <sub>Linux in light mode · Windows in dark mode (captured in Wine)</sub>
 </p>
 
-## Why SyncWave?
+Take a screenshot on your laptop and paste it into a chat on your desktop. For files and folders, click the cloud icon on the receiving computer to start the download. Keep the source computer online until it finishes.
 
-Take a screenshot on your laptop and paste it into a chat on your desktop. Copy a project folder and download it only on the computer that needs it. SyncWave runs in the system tray, with no account or clipboard server to set up.
-
-- **Text and images sync automatically.** Paste in your usual app without opening a transfer window.
-- **Files travel on demand.** Paired computers see an offer, not an automatic download. Keep the source computer online until the transfer finishes.
-- **Native on each desktop.** Rust and Tokio power the sync engine. Windows uses Win32, Linux uses GTK 3, and macOS uses AppKit. No WebView or Node.js runtime.
+SyncWave runs in the system tray. Paired computers connect directly over a LAN or Tailscale, with no SyncWave account or server to set up. SyncWave combines a Rust and Tokio sync engine with native interfaces built using Win32, GTK 3 and AppKit.
 
 ## Download
 
@@ -43,7 +41,7 @@ On Linux, run the install command from your download directory.
 | Windows portable · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/SyncWave_portable.exe) | Run directly |
 | macOS · Apple Silicon · v0.1.3 | [`SyncWave_0.1.3_arm64.dmg`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.3/SyncWave_0.1.3_arm64.dmg) | Drag SyncWave into Applications |
 
-Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, enable an AppIndicator extension. Wayland clipboard access requires data-control support; otherwise SyncWave tries X11. SyncWave reads the system language at each launch. Chinese locales use Simplified Chinese. All other locales default to English.
+Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, enable an AppIndicator extension. SyncWave uses data-control on Wayland and falls back to X11 when available. SyncWave reads the system language at each launch. Chinese locales use Simplified Chinese. All other locales default to English.
 
 > Check the file against `SHA256SUMS` from the matching release. SyncWave signs its update manifest separately. The RPM and Windows packages lack native signatures. The macOS disk image is from [v0.1.3](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.3) and contains an ad-hoc signed, unnotarized app.
 
@@ -77,7 +75,13 @@ Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, ena
 
 **Privacy** — Pair only trusted computers. The connection is encrypted, but local history and received files are not encrypted by SyncWave. **Pausing sync still records local history.** Quit from the tray to stop recording. History keeps up to 50 entries within a 256 MiB default cache budget. [Security policy](./SECURITY.md)
 
-**Updates** — SyncWave checks quietly when you open the tray menu. A dot next to the version number means an update is available. Click the version to download and start the upgrade. SyncWave verifies the Ed25519 manifest signature, package size and SHA-256. System installations on Linux require authorization and take effect at the next launch. Portable Windows builds and nonstandard Linux installations open the folder containing the verified package for manual installation.
+### Updates
+
+SyncWave checks for updates when you open the tray panel. When a dot appears beside the version number, click the version to upgrade. SyncWave verifies the Ed25519 signature on the update manifest, then checks the package size and SHA-256 hash.
+
+- **Windows installer** — Starting with v0.1.6, the installer waits for SyncWave to exit before replacing its files and reopening the app. If the wait times out, quit SyncWave from the tray and select **Retry**.
+- **System installations on Linux** — Authorize the installation. The new version takes effect the next time you launch SyncWave.
+- **Windows portable and custom Linux installations** — SyncWave opens the folder containing the verified package for manual replacement or installation.
 
 ## Keyboard shortcuts
 
