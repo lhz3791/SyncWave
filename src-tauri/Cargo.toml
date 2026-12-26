@@ -1,6 +1,6 @@
 [package]
 name = "syncwave"
-version = "0.1.3"
+version = "0.1.4"
 description = "跨设备剪贴板同步：文本和图片自动同步，文件按需传输"
 publish = false
 license = "MIT"
@@ -87,7 +87,8 @@ objc2 = "0.6"
 dispatch2 = "0.3"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSLocale", "NSData", "NSGeometry", "NSRange", "NSURL", "NSUserNotification", "NSNotification", "NSObject"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
-  "std", "objc2-core-foundation", "NSApplication", "NSAlert", "NSBox", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSSwitch", "NSEvent", "NSFont", "NSImage", "NSImageView",
+  "std", "objc2-core-foundation", "NSApplication", "NSAlert", "NSBox", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSImage", "NSImageView",
+  "NSPopover", "NSViewController", "NSSearchField", "NSPopUpButton", "NSSwitch", "NSText",
   "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScrollView", "NSClipView", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSTextField", "NSView", "NSWindow", "NSGraphics",
 ] }
 

@@ -1,8 +1,8 @@
 //! AppKit 状态栏和原生面板。对象只在主线程持有，后台任务通过主队列发事件。
-use super::{Discovery, Event, Page};
+use super::{settings_icon, Discovery, Event, Page, SYMBOL_SIZE};
 use crate::i18n::tr;
 use crate::{
-    commands::{self, Action, Row, RowKind, Setting},
+    commands::{self, Action, DevicePlatform, Filter, Row, RowKind, Setting},
     state::Core,
 };
 use dispatch2::DispatchQueue;
@@ -14,8 +14,8 @@ use objc2::{
 };
 use objc2_app_kit::*;
 use objc2_foundation::{
-    MainThreadMarker, NSData, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
-    NSString,
+    MainThreadMarker, NSData, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
+    NSRectEdge, NSSize, NSString,
 };
 use std::{
     cell::{OnceCell, RefCell},
@@ -28,18 +28,19 @@ thread_local! {
 
 struct Desktop {
     item: Retained<NSStatusItem>,
+    popover: Retained<NSPopover>,
     core: Arc<Core>,
     panels: RefCell<[Option<Panel>; 2]>,
     /// 打开“更多”菜单时的操作快照；菜单项只保存快照中的序号。
-    menu: RefCell<Vec<Action>>,
+    menu: RefCell<Vec<(Page, Action)>>,
 }
 
 struct Panel {
-    window: Retained<NSWindow>,
-    name: Option<Retained<NSTextField>>,
-    limit: Option<Retained<NSTextField>>,
-    count: Option<Retained<NSTextField>>,
-    checks: Vec<Retained<NSSwitch>>,
+    view: Retained<NSView>,
+    search: Option<(Retained<NSSearchField>, Retained<NSPopUpButton>)>,
+    local: Option<Retained<NSButton>>,
+    dot: Option<Retained<NSImageView>>,
+    switches: Vec<Retained<NSSwitch>>,
     scroll: Retained<NSScrollView>,
     status: Retained<NSTextField>,
     rows: Vec<Row>,
@@ -47,20 +48,18 @@ struct Panel {
     _discovery: Option<Discovery>,
 }
 
-const SAVE: isize = 1;
+const RENAME: isize = 1;
 const FOLDER: isize = 2;
 const DISCOVER: isize = 3;
-const SAVE_LIMIT: isize = 4;
-const CHECK_UPDATE: isize = 5;
-const LANGUAGE: isize = 6;
+const UPGRADE: isize = 5;
+const QUIT: isize = 6;
 const OPTIONS: isize = 10;
 const ROWS: isize = 100;
 const MORE: isize = 10_000;
-// 历史和设置共用同一窗口尺寸、边距和卡片样式。
-const W: f64 = 560.;
-const H: f64 = 660.;
-const M: f64 = 24.;
-const ROW: f64 = 60.;
+// 历史单行展示，设备行留出核对配对信息的空间。
+const M: f64 = 16.;
+const CLIP_H: f64 = 36.;
+const STRIP_H: f64 = 46.;
 
 define_class!(
     // SAFETY: NSObject 子类，只在 AppKit 主线程使用，selector 与下方注册的签名一致。
@@ -70,46 +69,97 @@ define_class!(
     struct Target;
     unsafe impl NSObjectProtocol for Target {}
 
-    unsafe impl NSWindowDelegate for Target {
-        #[unsafe(method(windowWillClose:))]
-        fn closed(&self, note:&NSNotification) {
-            let Some(window) = note.object().and_then(|v|v.downcast::<NSWindow>().ok()) else{return;};
-            for slot in self.ivars().panels.borrow_mut().iter_mut() {
-                if slot.as_ref().is_some_and(|p|std::ptr::eq(&*p.window,&*window)) {slot.take();break;}
-            }
+    unsafe impl NSPopoverDelegate for Target {
+        #[unsafe(method(popoverDidClose:))]
+        fn closed(&self, _note: &NSNotification) {
+            self.ivars().panels.take();
+            self.ivars().popover.setContentViewController(None);
+            self.ivars().menu.borrow_mut().clear();
         }
     }
 
     impl Target {
-        #[unsafe(method(menuAction:))]
-        fn menu_action(&self, item:&NSMenuItem) {
-            if let Some(event) = super::tray_event(item.tag() as i32) { post(event); }
+        #[unsafe(method(toggleMenu:))]
+        fn toggle_menu(&self, sender: &NSButton) {
+            let mtm = self.mtm();
+            let app = NSApplication::sharedApplication(mtm);
+            if let Some(event) = app.currentEvent().filter(|e| {
+                e.r#type() == NSEventType::RightMouseUp ||
+                    (e.r#type() == NSEventType::LeftMouseUp &&
+                     e.modifierFlags().contains(NSEventModifierFlags::Control))
+            }) {
+                self.ivars().popover.close();
+                let menu = NSMenu::new(mtm);
+                let quit = NSMenuItem::new(mtm);
+                quit.setTitle(&ns(tr("退出", "Quit")));
+                // SAFETY: NSApplication handles terminate: for the lifetime of this menu.
+                unsafe {
+                    quit.setTarget(Some(&app));
+                    quit.setAction(Some(sel!(terminate:)));
+                }
+                menu.addItem(&quit);
+                NSMenu::popUpContextMenu_withEvent_forView(&menu, &event, sender);
+                return;
+            }
+            post(if self.ivars().popover.isShown() {
+                Event::Dismiss
+            } else {
+                Event::Open(Page::History)
+            });
+        }
+
+        #[unsafe(method(filterHistory:))]
+        fn filter_history(&self, _sender: &NSControl) {
+            post(Event::Changed(Page::History));
         }
 
         #[unsafe(method(togglePreference:))]
         fn toggle_preference(&self, sender: &NSSwitch) {
-            let Some(key) = Setting::ALL.get((sender.tag() - OPTIONS) as usize) else { return; };
-            commands::perform(&self.ivars().core, Page::Settings, Action::Toggle(*key, sender.state() != 0));
+            let Some(key) = Setting::ALL.get((sender.tag() - OPTIONS) as usize) else {
+                return;
+            };
+            commands::perform(
+                &self.ivars().core,
+                Page::Settings,
+                Action::Toggle(*key, sender.state() != 0),
+            );
         }
 
         #[unsafe(method(more:))]
         fn more(&self, sender: &NSButton) {
-            let Some(window) = sender.window() else { return; };
-            let items: Vec<(String, Action)> = {
+            let (page, detail, items) = {
                 let panels = self.ivars().panels.borrow();
-                let Some(p) = panels[Page::History as usize]
-                    .as_ref()
-                    .filter(|p| std::ptr::eq(&*p.window, &*window))
-                else { return; };
-                let Some(row) = p.rows.get((sender.tag() - MORE) as usize) else { return; };
-                row.buttons
+                let Some((page, p)) = [Page::History, Page::Settings]
+                    .into_iter()
+                    .find_map(|page| {
+                        panels[page as usize]
+                            .as_ref()
+                            .filter(|p| sender.isDescendantOf(&p.view))
+                            .map(|p| (page, p))
+                    })
+                else {
+                    return;
+                };
+                let Some(row) = p.rows.get((sender.tag() - MORE) as usize) else {
+                    return;
+                };
+                let items: Vec<_> = row
+                    .buttons
                     .iter()
                     .filter(|(_, a)| !matches!(a, Action::Paste(_)))
                     .map(|(title, a)| (title.to_string(), a.clone()))
-                    .collect()
+                    .collect();
+                (page, row.detail.clone(), items)
             };
             let mtm = self.mtm();
             let menu = NSMenu::new(mtm);
+            if page == Page::History {
+                let source = NSMenuItem::new(mtm);
+                source.setTitle(&ns(&detail));
+                source.setEnabled(false);
+                menu.addItem(&source);
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+            }
             let mut snapshot = vec![];
             for (title, action) in items {
                 let item = NSMenuItem::new(mtm);
@@ -121,7 +171,7 @@ define_class!(
                     item.setAction(Some(sel!(rowAction:)));
                 }
                 menu.addItem(&item);
-                snapshot.push(action);
+                snapshot.push((page, action));
             }
             *self.ivars().menu.borrow_mut() = snapshot;
             let at = NSPoint::new(0., sender.bounds().size.height + 4.);
@@ -131,32 +181,50 @@ define_class!(
         #[unsafe(method(rowAction:))]
         fn row_action(&self, item: &NSMenuItem) {
             let action = self.ivars().menu.borrow().get(item.tag() as usize).cloned();
-            if let Some(action) = action {
-                commands::perform(&self.ivars().core, Page::History, action);
+            if let Some((page, action)) = action {
+                commands::perform(&self.ivars().core, page, action);
             }
         }
 
         #[unsafe(method(press:))]
-        fn press(&self, sender:&NSButton) {
-            let Some(window)=sender.window() else{return;};
-            let panels=self.ivars().panels.borrow();
-            for page in [Page::History,Page::Settings] {
-                let Some(p)=&panels[page as usize] else{continue;};
-                if !std::ptr::eq(&*window,&*p.window) {continue;}
-                let action=match sender.tag() {
-                    SAVE=>Action::Rename(p.name.as_ref().unwrap().stringValue().to_string()),
-                    SAVE_LIMIT=>Action::ReceiveLimit(p.limit.as_ref().unwrap().stringValue().to_string()),
-                    CHECK_UPDATE=>{post(Event::CheckUpdate);return;}
-                    LANGUAGE=>Action::SwitchLanguage,
-                    FOLDER=>Action::ReceiveDir,
-                    DISCOVER=>Action::Discover,
-                    tag if tag>=ROWS=>{
-                        let Some(action)=p.actions.get((tag-ROWS) as usize) else{return;};
+        fn press(&self, sender: &NSButton) {
+            if sender.tag() == RENAME {
+                self.rename_device();
+                return;
+            }
+            let panels = self.ivars().panels.borrow();
+            for page in [Page::History, Page::Settings] {
+                let Some(p) = &panels[page as usize] else {
+                    continue;
+                };
+                if !sender.isDescendantOf(&p.view) {
+                    continue;
+                }
+                let action = match sender.tag() {
+                    QUIT => {
+                        post(Event::Quit);
+                        return;
+                    }
+                    UPGRADE => {
+                        post(Event::Upgrade);
+                        return;
+                    }
+                    FOLDER => Action::ReceiveDir,
+                    DISCOVER => Action::Discover,
+                    tag if tag >= ROWS => {
+                        let Some(action) = p.actions.get((tag - ROWS) as usize) else {
+                            return;
+                        };
                         action.clone()
                     }
-                    _=>return,
+                    _ => return,
                 };
-                commands::perform(&self.ivars().core,page,action);
+                if let Action::Paste(id) = &action {
+                    if p.rows.iter().any(|r| &r.id == id && !r.kind.pending()) {
+                        post(Event::Dismiss);
+                    }
+                }
+                commands::perform(&self.ivars().core, page, action);
                 break;
             }
         }
@@ -182,6 +250,7 @@ pub(crate) fn run(
         let item = bar.statusItemWithLength(NSVariableStatusItemLength);
         let this = Target::alloc(mtm).set_ivars(Desktop {
             item: item.clone(),
+            popover: NSPopover::new(mtm),
             core: core.clone(),
             panels: RefCell::new([None, None]),
             menu: RefCell::new(vec![]),
@@ -200,23 +269,16 @@ pub(crate) fn run(
                 button.setTitle(&ns("SyncWave"));
             }
             button.setToolTip(Some(&ns(tr("SyncWave 同频", "SyncWave"))));
-        }
-        let menu = NSMenu::new(mtm);
-        for (i, title) in super::tray_labels().into_iter().enumerate() {
-            if i == 2 {
-                menu.addItem(&NSMenuItem::separatorItem(mtm));
-            }
-            let entry = NSMenuItem::new(mtm);
-            entry.setTitle(&ns(title));
-            entry.setTag(i as isize + 1);
-            // SAFETY: Target 在整个应用生命周期内由主线程持有。
+            let _ = button.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
+            // SAFETY: The status button sends itself to the process-lifetime target.
             unsafe {
-                entry.setTarget(Some(&target));
-                entry.setAction(Some(sel!(menuAction:)));
+                button.setTarget(Some(&target));
+                button.setAction(Some(sel!(toggleMenu:)));
             }
-            menu.addItem(&entry);
         }
-        item.setMenu(Some(&menu));
+        let popover = &target.ivars().popover;
+        popover.setBehavior(NSPopoverBehavior::Transient);
+        popover.setDelegate(Some(ProtocolObject::from_ref(&*target)));
         super::ready(&core, initial);
         app.run();
         bar.removeStatusItem(&item);
@@ -241,16 +303,51 @@ impl Target {
         let mtm = self.mtm();
         let app = NSApplication::sharedApplication(mtm);
         match event {
+            Event::Dismiss => self.ivars().popover.close(),
             Event::Open(page) => {
-                let window = {
-                    let mut panels = self.ivars().panels.borrow_mut();
-                    let panel = panels[page as usize].get_or_insert_with(|| Panel::new(self, page));
-                    panel.refresh(self, page);
-                    panel.window.clone()
+                let desktop = self.ivars();
+                let Some(button) = desktop.item.button(mtm) else {
+                    return;
                 };
-                #[allow(deprecated)]
-                app.activateIgnoringOtherApps(true);
-                window.makeKeyAndOrderFront(None);
+                if !desktop.popover.isShown() {
+                    let root = NSView::initWithFrame(
+                        NSView::alloc(mtm),
+                        rect(
+                            0.,
+                            0.,
+                            super::PANEL_W.into(),
+                            (super::PANEL_H + super::SETTINGS_HEIGHT).into(),
+                        ),
+                    );
+                    let mut sections = desktop.panels.borrow_mut();
+                    for part in [Page::Settings, Page::History] {
+                        let mut section = Panel::new(self, part);
+                        section.refresh(self, part);
+                        root.addSubview(&section.view);
+                        sections[part as usize] = Some(section);
+                    }
+                    drop(sections);
+                    let controller = NSViewController::new(mtm);
+                    controller.setView(&root);
+                    desktop.popover.setContentViewController(Some(&controller));
+                    #[allow(deprecated)]
+                    app.activateIgnoringOtherApps(true);
+                    desktop.popover.showRelativeToRect_ofView_preferredEdge(
+                        button.bounds(),
+                        &button,
+                        NSRectEdge::MinY,
+                    );
+                }
+                if page == Page::History {
+                    if let Some((search, _)) = desktop.panels.borrow()[0]
+                        .as_ref()
+                        .and_then(|p| p.search.as_ref())
+                    {
+                        if let Some(window) = search.window() {
+                            window.makeFirstResponder(Some(search));
+                        }
+                    }
+                }
             }
             Event::Changed(page) => {
                 if let Some(p) = &mut self.ivars().panels.borrow_mut()[page as usize] {
@@ -259,47 +356,53 @@ impl Target {
             }
             Event::Status(page, text) => {
                 if let Some(p) = &self.ivars().panels.borrow()[page as usize] {
-                    p.status.setStringValue(&ns(&commands::line(&text)));
-                }
-            }
-            Event::Notice(title, text) => notify(&title, &text),
-            Event::LanguageChanged => {
-                let desktop = self.ivars();
-                crate::i18n::apply(desktop.core.config.get().language);
-                if let Some(button) = desktop.item.button(mtm) {
-                    button.setToolTip(Some(&ns(tr("SyncWave 同频", "SyncWave"))));
-                }
-                if let Some(menu) = desktop.item.menu(mtm) {
-                    for (i, title) in super::tray_labels().into_iter().enumerate() {
-                        if let Some(entry) = menu.itemWithTag(i as isize + 1) {
-                            entry.setTitle(&ns(title));
+                    let message = commands::line(&text);
+                    p.status.setStringValue(&ns(&message));
+                    p.status.setToolTip(Some(&ns(&message)));
+                    if page == Page::Settings {
+                        if let Ok(time) =
+                            dispatch2::DispatchTime::try_from(std::time::Duration::from_secs(3))
+                        {
+                            let _ = DispatchQueue::main().after(time, move || {
+                                TARGET.with(|slot| {
+                                    if let Some(target) = slot.get() {
+                                        if let Some(panel) =
+                                            &target.ivars().panels.borrow()[page as usize]
+                                        {
+                                            if panel.status.stringValue().to_string() == message {
+                                                panel.status.setStringValue(&ns(""));
+                                                panel.status.setToolTip(None);
+                                            }
+                                        }
+                                    }
+                                })
+                            });
                         }
                     }
                 }
-                let old = desktop.panels.take();
-                for (page, panel) in [Page::History, Page::Settings].into_iter().zip(old) {
-                    if let Some(panel) = panel {
-                        panel.window.close();
-                        post(Event::Open(page));
-                    }
-                }
             }
-            Event::CheckUpdate => crate::update::check(&self.ivars().core),
-            Event::UpdatePrompt(p) => {
-                let alert = NSAlert::new(mtm);
-                alert.setMessageText(&ns(&p.title));
-                alert.setInformativeText(&ns(&p.message));
-                if let Some(accept) = p.accept {
-                    alert.addButtonWithTitle(&ns(tr("取消", "Cancel")));
-                    alert.addButtonWithTitle(&ns(accept));
-                } else {
-                    alert.addButtonWithTitle(&ns(tr("关闭", "Close")));
-                }
-                #[allow(deprecated)]
-                app.activateIgnoringOtherApps(true);
-                let _ = p.reply.send(alert.runModal() == NSAlertSecondButtonReturn);
-            }
+            Event::Notice(title, text) => notify(&title, &text),
+            Event::Upgrade => crate::update::upgrade(&self.ivars().core),
             Event::Quit => app.terminate(None),
+        }
+    }
+
+    fn rename_device(&self) {
+        let mtm = self.mtm();
+        let core = &self.ivars().core;
+        let title = tr("修改设备名称", "Rename this device");
+        let value = core.config.get().device_name;
+        let dialog = NSAlert::new(mtm);
+        dialog.setMessageText(&ns(title));
+        let field = NSTextField::textFieldWithString(&ns(&value), mtm);
+        field.setFrame(rect(0., 0., 240., 26.));
+        dialog.setAccessoryView(Some(&field));
+        dialog.addButtonWithTitle(&ns(tr("保存", "Save")));
+        dialog.addButtonWithTitle(&ns(tr("取消", "Cancel")));
+        dialog.window().setInitialFirstResponder(Some(&field));
+        if dialog.runModal() == NSAlertFirstButtonReturn {
+            let input = field.stringValue().to_string();
+            commands::perform(core, Page::Settings, Action::Rename(input));
         }
     }
 
@@ -318,7 +421,14 @@ impl Target {
     }
 
     /// 无边框按钮：`accent` 时使用强调色文字，否则为透明点击区域。
-    fn flat(&self, parent: &NSView, frame: NSRect, title: &str, tag: isize, accent: bool) {
+    fn flat(
+        &self,
+        parent: &NSView,
+        frame: NSRect,
+        title: &str,
+        tag: isize,
+        accent: bool,
+    ) -> Retained<NSButton> {
         let b = unsafe {
             NSButton::buttonWithTitle_target_action(
                 &ns(title),
@@ -334,6 +444,7 @@ impl Target {
         b.setFrame(frame);
         b.setTag(tag);
         parent.addSubview(&b);
+        b
     }
 }
 
@@ -373,28 +484,30 @@ fn muted(
     text
 }
 
-/// 区块标题与行标题用字重区分。
-fn heading(parent: &NSView, top: f64, value: &str, mtm: MainThreadMarker) {
-    let text = label(parent, rect(M + 4., fy(top, 18.), 300., 18.), value, mtm);
-    text.setFont(Some(&NSFont::boldSystemFontOfSize(13.)));
+fn template(bytes: &[u8], description: &str) -> Retained<NSImage> {
+    let data = NSData::with_bytes(bytes);
+    let image = NSImage::initWithData(NSImage::alloc(), &data).expect("settings symbol");
+    let size = f64::from(SYMBOL_SIZE);
+    image.setSize(NSSize::new(size, size));
+    image.setTemplate(true);
+    image.setAccessibilityDescription(Some(&ns(description)));
+    image
 }
 
-/// 自上而下的 y 坐标换算为 AppKit 的左下角坐标。
-fn fy(top: f64, height: f64) -> f64 {
-    H - top - height
+fn device_icon(button: &NSButton, platform: DevicePlatform, online: bool, tip: &str) {
+    button_icon(button, platform.symbol(), tip);
+    let color = if online {
+        NSColor::systemGreenColor()
+    } else {
+        NSColor::systemGrayColor()
+    };
+    button.setContentTintColor(Some(&color));
 }
 
-fn card(parent: &NSView, frame: NSRect, fill: &NSColor, mtm: MainThreadMarker) -> Retained<NSBox> {
-    let b = NSBox::initWithFrame(NSBox::alloc(mtm), frame);
-    b.setBoxType(NSBoxType::Custom);
-    b.setTitlePosition(NSTitlePosition::NoTitle);
-    b.setBorderWidth(1.);
-    b.setCornerRadius(12.);
-    b.setBorderColor(&NSColor::separatorColor());
-    b.setFillColor(fill);
-    b.setContentViewMargins(NSSize::new(0., 0.));
-    parent.addSubview(&b);
-    b
+fn button_icon(button: &NSButton, bytes: &[u8], title: &str) {
+    button.setImage(Some(&template(bytes, title)));
+    button.setImagePosition(NSCellImagePosition::ImageOnly);
+    button.setToolTip(Some(&ns(title)));
 }
 
 fn rule(parent: &NSView, x: f64, y: f64, width: f64, mtm: MainThreadMarker) {
@@ -403,23 +516,23 @@ fn rule(parent: &NSView, x: f64, y: f64, width: f64, mtm: MainThreadMarker) {
     parent.addSubview(&line);
 }
 
-fn symbol(kind: RowKind) -> (&'static str, Retained<NSColor>) {
+fn symbol(kind: RowKind) -> &'static str {
     match kind {
-        RowKind::Device => ("desktopcomputer", NSColor::systemTealColor()),
-        RowKind::Link => ("link", NSColor::systemBlueColor()),
-        RowKind::Path => ("folder", NSColor::systemOrangeColor()),
-        RowKind::Image { .. } => ("photo", NSColor::systemPinkColor()),
-        RowKind::Files { .. } => ("doc", NSColor::systemOrangeColor()),
-        RowKind::Text => ("text.alignleft", NSColor::systemPurpleColor()),
+        RowKind::Device { .. } | RowKind::Pairing => "desktopcomputer",
+        RowKind::Link => "link",
+        RowKind::Path => "folder",
+        RowKind::Image { .. } => "photo",
+        RowKind::Files { .. } => "doc",
+        RowKind::Text => "text.alignleft",
     }
 }
 
-fn glyph(parent: &NSView, frame: NSRect, name: &str, tint: &NSColor, mtm: MainThreadMarker) {
+fn glyph(parent: &NSView, frame: NSRect, name: &str, mtm: MainThreadMarker) {
     if let Some(img) = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), None)
     {
         let icon = NSImageView::initWithFrame(NSImageView::alloc(mtm), frame);
         icon.setImage(Some(&img));
-        icon.setContentTintColor(Some(tint));
+        icon.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
         parent.addSubview(&icon);
     }
 }
@@ -428,239 +541,181 @@ impl Panel {
     fn new(target: &Target, page: Page) -> Self {
         let mtm = target.mtm();
         let core = &target.ivars().core;
-        // SAFETY: NSWindow 不使用关闭时隐式 release，生命周期由 Panel 管理。
-        let window = unsafe {
-            let w = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                rect(0., 0., W, H),
-                NSWindowStyleMask::Titled
-                    | NSWindowStyleMask::Closable
-                    | NSWindowStyleMask::Miniaturizable,
-                NSBackingStoreType::Buffered,
-                false,
-            );
-            w.setReleasedWhenClosed(false);
-            w
+        let w = f64::from(page.width());
+        let height = f64::from(page.height());
+        let fy = |top: f64, h: f64| height - top - h;
+        let offset = if page == Page::History {
+            f64::from(super::SETTINGS_HEIGHT)
+        } else {
+            0.
         };
-        window.setDelegate(Some(ProtocolObject::from_ref(target)));
-        window.setTitle(&ns(page.title()));
-        window.center();
-        let view = window.contentView().unwrap();
-        let surface = NSColor::controlBackgroundColor();
-        let mut name = None;
-        let mut limit = None;
-        let mut count = None;
-        let mut checks = vec![];
-        let width = W - 2. * M;
-        let logo =
-            NSImageView::initWithFrame(NSImageView::alloc(mtm), rect(M, fy(24., 44.), 44., 44.));
-        let data = NSData::with_bytes(include_bytes!("../../icons/128x128.png"));
-        let image = NSImage::initWithData(NSImage::alloc(), &data);
-        logo.setImage(image.as_deref());
-        view.addSubview(&logo);
+        let view = NSView::initWithFrame(NSView::alloc(mtm), rect(0., offset, w, height));
+        let mut search = None;
+        let mut local = None;
+        let mut dot = None;
+        let mut switches = vec![];
+        let width = w - 2. * M;
         let scroll_frame = if page == Page::Settings {
             let cfg = core.config.get();
-            let input = NSTextField::textFieldWithString(&ns(&cfg.device_name), mtm);
-            input.setFrame(rect(M + 58., fy(24., 26.), 360., 26.));
-            input.setFont(Some(&NSFont::boldSystemFontOfSize(16.)));
-            view.addSubview(&input);
-            name = Some(input);
-            muted(
-                &view,
-                rect(M + 60., fy(54., 16.), 360., 16.),
-                tr("这台设备  ·  macOS", "This device  ·  macOS"),
-                mtm,
+            rule(&view, M, fy(0., 1.), width, mtm);
+            let folder = target.flat(&view, rect(M, fy(114., 28.), 28., 28.), "", FOLDER, false);
+            button_icon(
+                &folder,
+                settings_icon(&Action::ReceiveDir).unwrap(),
+                &super::folder_tip(&cfg.receive_dir),
             );
-            target.button(
+            let quit = target.flat(
                 &view,
-                rect(W - M - 84., fy(23., 28.), 84., 28.),
-                tr("保存", "Save"),
-                SAVE,
+                rect(w - M - 28., fy(114., 28.), 28., 28.),
+                "",
+                QUIT,
+                false,
             );
-
-            heading(&view, 92., tr("设备与配对", "Devices & pairing"), mtm);
-            target.flat(
+            let title = ns(tr("退出", "Quit"));
+            if let Some(power) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &ns("power"),
+                Some(&title),
+            ) {
+                quit.setImage(Some(&power));
+                quit.setImagePosition(NSCellImagePosition::ImageOnly);
+            } else {
+                quit.setTitle(&title);
+            }
+            quit.setToolTip(Some(&title));
+            let this = target.flat(&view, rect(M, fy(9., 28.), 28., 28.), "", RENAME, true);
+            local = Some(this);
+            let find = target.flat(
                 &view,
-                rect(W - M - 110., fy(87., 28.), 110., 28.),
-                tr("查找设备", "Find devices"),
+                rect(w - M - 28., fy(8., 28.), 28., 28.),
+                "",
                 DISCOVER,
                 true,
             );
-            card(&view, rect(M, fy(114., 120.), width, 120.), &surface, mtm);
-
-            heading(&view, 250., tr("同步与偏好", "Sync & preferences"), mtm);
-            card(&view, rect(M, fy(272., 192.), width, 192.), &surface, mtm);
+            button_icon(
+                &find,
+                settings_icon(&Action::Discover).unwrap(),
+                tr("查找设备", "Find devices"),
+            );
+            rule(&view, M, fy(46., 1.), width, mtm);
             for (i, key) in Setting::ALL.into_iter().enumerate() {
-                let top = 272. + 48. * i as f64;
-                if i > 0 {
-                    rule(&view, M + 16., fy(top, 1.), width - 32., mtm);
-                }
+                let pitch = (width + 16.) / 2.;
+                let left = M + pitch * (i % 2) as f64;
+                let top = 49. + 26. * (i / 2) as f64;
                 let enabled = key.available();
-                let name = match key {
-                    Setting::Sync => "arrow.triangle.2.circlepath",
-                    Setting::Notify => "bell",
-                    Setting::Autostart => "power",
-                    Setting::Tailscale => "network",
-                };
-                let tint = if enabled {
-                    NSColor::systemTealColor()
-                } else {
-                    NSColor::tertiaryLabelColor()
-                };
-                glyph(
-                    &view,
-                    rect(M + 16., fy(top + 15., 18.), 18., 18.),
-                    name,
-                    &tint,
-                    mtm,
+                let b = NSSwitch::initWithFrame(
+                    NSSwitch::alloc(mtm),
+                    rect(left + pitch - 50., fy(top + 2., 22.), 34., 22.),
                 );
-                let title = label(
+                b.setControlSize(NSControlSize::Small);
+                b.setToolTip(Some(&ns(key.title())));
+                let title = target.flat(
                     &view,
-                    rect(M + 46., fy(top + 14., 20.), 350., 20.),
+                    rect(left, fy(top, 26.), pitch - 54., 26.),
                     key.title(),
-                    mtm,
+                    OPTIONS + i as isize,
+                    false,
                 );
+                title.setAlignment(NSTextAlignment::Left);
+                title.setEnabled(enabled);
+                // SAFETY: The menu retains both controls. Label clicks activate
+                // the switch, whose target receives the resulting state.
+                unsafe {
+                    title.setTarget(Some(&b));
+                    title.setAction(Some(sel!(performClick:)));
+                    b.setTarget(Some(target));
+                    b.setAction(Some(sel!(togglePreference:)));
+                }
                 if !enabled {
-                    title.setTextColor(Some(&NSColor::secondaryLabelColor()));
-                    title.setToolTip(Some(&ns(if key == Setting::Tailscale {
+                    let hint = ns(if key == Setting::Tailscale {
                         tr(
-                            "未找到 Tailscale，请先安装后重新打开设置",
-                            "Install Tailscale, then reopen Settings.",
+                            "未找到 Tailscale，请先安装后重新打开菜单",
+                            "Install Tailscale, then reopen the menu.",
                         )
                     } else {
                         tr(
                             "多实例调试时无法修改开机启动",
                             "Login settings are unavailable in multi-instance mode.",
                         )
-                    })));
-                }
-                let b = NSSwitch::initWithFrame(
-                    NSSwitch::alloc(mtm),
-                    rect(W - M - 16. - 42., fy(top + 12., 24.), 42., 24.),
-                );
-                // SAFETY: 主线程 Target 在整个窗口生命周期内有效，selector 接收 NSSwitch。
-                unsafe {
-                    b.setTarget(Some(target));
-                    b.setAction(Some(sel!(togglePreference:)));
+                    });
+                    title.setToolTip(Some(&hint));
+                    b.setToolTip(Some(&hint));
                 }
                 b.setTag(OPTIONS + i as isize);
                 b.setState(key.get(&cfg) as isize);
                 b.setEnabled(enabled);
                 view.addSubview(&b);
-                checks.push(b);
+                switches.push(b);
             }
 
-            heading(&view, 480., tr("文件接收", "Downloads"), mtm);
-            card(&view, rect(M, fy(502., 96.), width, 96.), &surface, mtm);
-            label(
+            rule(&view, M, fy(106., 1.), width, mtm);
+            let version = target.flat(
                 &view,
-                rect(M + 16., fy(509., 20.), 280., 20.),
-                tr("接收目录", "Download folder"),
-                mtm,
+                rect(w - M - 108., fy(114., 28.), 68., 28.),
+                super::VERSION,
+                UPGRADE,
+                false,
             );
-            muted(
-                &view,
-                rect(M + 16., fy(528., 16.), width - 160., 16.),
-                &cfg.receive_dir,
-                mtm,
+            version.setFont(Some(&NSFont::systemFontOfSize(12.)));
+            let marker = NSImageView::initWithFrame(
+                NSImageView::alloc(mtm),
+                rect(w - M - 40., fy(124., 8.), 8., 8.),
             );
-            target.button(
-                &view,
-                rect(W - M - 16. - 112., fy(510., 32.), 112., 32.),
-                tr("打开目录", "Open folder"),
-                FOLDER,
+            let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &ns("circle.fill"),
+                None,
             );
-            rule(&view, M + 16., fy(550., 1.), width - 32., mtm);
-            label(
-                &view,
-                rect(M + 16., fy(557., 20.), 200., 20.),
-                tr("容量上限", "Storage limit"),
-                mtm,
-            );
-            muted(
-                &view,
-                rect(M + 16., fy(576., 16.), 270., 16.),
-                tr(
-                    "达到上限后暂停下载，不删除已有文件",
-                    "At the limit, downloads stop. Files stay.",
-                ),
-                mtm,
-            );
-            let field =
-                NSTextField::textFieldWithString(&ns(&cfg.receive_limit_gb.to_string()), mtm);
-            field.setFrame(rect(
-                W - M - 16. - 100. - 8. - 28. - 72.,
-                fy(561., 26.),
-                72.,
-                26.,
-            ));
-            view.addSubview(&field);
-            limit = Some(field);
-            label(
-                &view,
-                rect(W - M - 16. - 100. - 8. - 28., fy(563., 20.), 28., 20.),
-                "GB",
-                mtm,
-            );
-            target.button(
-                &view,
-                rect(W - M - 16. - 100., fy(558., 32.), 100., 32.),
-                tr("保存上限", "Save limit"),
-                SAVE_LIMIT,
-            );
-            rect(M + 1., fy(115., 118.), width - 2., 118.)
+            marker.setImage(image.as_deref());
+            marker.setContentTintColor(Some(&NSColor::systemGreenColor()));
+            marker.setHidden(true);
+            view.addSubview(&marker);
+            dot = Some(marker);
+            rect(M + 34., fy(0., STRIP_H), width - 68., STRIP_H)
         } else {
-            label(
-                &view,
-                rect(M + 58., fy(23., 25.), width - 58., 25.),
-                super::history_heading(),
-                mtm,
-            )
-            .setFont(Some(&NSFont::boldSystemFontOfSize(19.)));
-            count = Some(muted(
-                &view,
-                rect(M + 58., fy(51., 18.), width - 58., 18.),
-                "",
-                mtm,
-            ));
-            rect(M, fy(80., 524.), width, 524.)
+            let entry = NSSearchField::initWithFrame(
+                NSSearchField::alloc(mtm),
+                rect(M, fy(8., 26.), width - 84., 26.),
+            );
+            entry.setPlaceholderString(Some(&ns(tr("搜索内容或设备", "Search clips or devices"))));
+            entry.setSendsSearchStringImmediately(true);
+            let kind = NSPopUpButton::initWithFrame_pullsDown(
+                NSPopUpButton::alloc(mtm),
+                rect(w - M - 80., fy(8., 26.), 80., 26.),
+                false,
+            );
+            for (_, title) in Filter::tabs() {
+                kind.addItemWithTitle(&ns(title));
+            }
+            // SAFETY: Both controls send filterHistory: to the main-thread target.
+            unsafe {
+                entry.setTarget(Some(target));
+                entry.setAction(Some(sel!(filterHistory:)));
+                kind.setTarget(Some(target));
+                kind.setAction(Some(sel!(filterHistory:)));
+            }
+            view.addSubview(&entry);
+            view.addSubview(&kind);
+            search = Some((entry, kind));
+            rule(&view, M, fy(40., 1.), width, mtm);
+            rect(M, fy(44., 5. * CLIP_H), width, 5. * CLIP_H)
         };
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), scroll_frame);
         scroll.setDrawsBackground(false);
-        scroll.setHasVerticalScroller(true);
+        scroll.setHasVerticalScroller(page == Page::History);
+        scroll.setHasHorizontalScroller(page == Page::Settings);
         scroll.setAutohidesScrollers(true);
         view.addSubview(&scroll);
-        let status_width = if page == Page::Settings {
-            target.flat(
-                &view,
-                rect(W - M - 150., fy(610., 28.), 150., 28.),
-                tr("检查更新", "Check for updates"),
-                CHECK_UPDATE,
-                true,
-            );
-            target.flat(
-                &view,
-                rect(W - M - 150. - 8. - 110., fy(610., 28.), 110., 28.),
-                super::language_button(),
-                LANGUAGE,
-                true,
-            );
-            250.
+        let status_frame = if page == Page::Settings {
+            rect(M + 34., fy(118., 20.), width - 144., 20.)
         } else {
-            width
+            rect(M, fy(228., 20.), width, 20.)
         };
-        let status = muted(
-            &view,
-            rect(M + 4., fy(614., 20.), status_width, 20.),
-            "",
-            mtm,
-        );
+        let status = muted(&view, status_frame, "", mtm);
         Self {
-            window,
-            name,
-            limit,
-            count,
-            checks,
+            view,
+            search,
+            local,
+            dot,
+            switches,
             scroll,
             status,
             rows: vec![],
@@ -672,23 +727,31 @@ impl Panel {
     fn refresh(&mut self, target: &Target, page: Page) {
         let mtm = target.mtm();
         let core = &target.ivars().core;
-        if !self.checks.is_empty() {
+        if !self.switches.is_empty() {
             let cfg = core.config.get();
-            for (key, b) in Setting::ALL.into_iter().zip(&self.checks) {
+            if let Some(dot) = &self.dot {
+                dot.setHidden(!crate::update::available());
+            }
+            if let Some(local) = &self.local {
+                device_icon(
+                    local,
+                    DevicePlatform::MacOS,
+                    true,
+                    &super::local_tip(&cfg.device_name),
+                );
+            }
+            for (key, b) in Setting::ALL.into_iter().zip(&self.switches) {
                 b.setState(key.get(&cfg) as isize);
             }
         }
-        let rows = commands::rows(core, page);
-        if page == Page::Settings {
-            if rows.is_empty() {
-                self.status
-                    .setStringValue(&ns(tr("正在查找设备…", "Looking for devices…")));
-            } else if self.rows.is_empty() {
-                self.status.setStringValue(&ns(""));
-            }
-        }
-        if let Some(count) = &self.count {
-            count.setStringValue(&ns(&tr_format!("{} 条记录", "Items: {}", rows.len())));
+        let mut rows = commands::rows(core, page);
+        if let Some((entry, kind)) = &self.search {
+            let query = entry.stringValue().to_string().trim().to_lowercase();
+            let filter = Filter::tabs()
+                .get(kind.indexOfSelectedItem() as usize)
+                .map(|(f, _)| *f)
+                .unwrap_or_default();
+            rows.retain(|row| filter.includes(row, &query));
         }
         if self.rows == rows && self.scroll.documentView().is_some() {
             return;
@@ -701,73 +764,61 @@ impl Panel {
             .map(|v| (v.frame().size.height - viewport.origin.y - viewport.size.height).max(0.))
             .unwrap_or_default();
         let history = page == Page::History;
-        let width = self.scroll.contentSize().width;
-        let height = (rows.len() as f64 * ROW).max(viewport.size.height);
+        let strip = !history && !rows.first().is_some_and(|r| r.kind == RowKind::Pairing);
+        let row_h = if history { CLIP_H } else { STRIP_H };
+        if !history {
+            self.scroll.setHasHorizontalScroller(strip);
+            self.scroll.setHasVerticalScroller(!strip);
+        }
+        let size = self.scroll.contentSize();
+        let (width, height) = if strip {
+            (size.width.max(6. + rows.len() as f64 * 32.), size.height)
+        } else {
+            (size.width, (rows.len() as f64 * row_h).max(size.height))
+        };
         let doc = NSView::initWithFrame(NSView::alloc(mtm), rect(0., 0., width, height));
-        if rows.is_empty() {
-            let (title, hint) = if history {
-                (
-                    tr("复制后，内容会显示在这里", "Copied items will appear here"),
-                    "",
-                )
-            } else {
-                (
-                    tr("尚未发现设备", "No devices found"),
-                    tr(
-                        "在另一台设备上打开同频，然后查找设备",
-                        "Open SyncWave on another computer, then search again.",
-                    ),
-                )
-            };
-            let top = if history { 25. } else { 36. };
-            let x = 68.;
-            let tint = NSColor::systemTealColor();
-            let y = height - top - if history { 28. } else { 38. };
-            let tile = card(
+        if history && rows.is_empty() {
+            muted(
                 &doc,
-                rect(16., y, 36., 36.),
-                &tint.colorWithAlphaComponent(0.13),
+                rect(0., height - 32., width, 20.),
+                tr("复制后，内容会显示在这里", "Copied items will appear here"),
                 mtm,
             );
-            tile.setBorderWidth(0.);
-            let name = if history {
-                "doc.on.clipboard"
-            } else {
-                "network"
-            };
-            glyph(&doc, rect(25., y + 9., 18., 18.), name, &tint, mtm);
-            let title = label(
-                &doc,
-                rect(x, height - top - 20., width - x - 16., 20.),
-                title,
-                mtm,
-            );
-            if history {
-                title.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            } else {
-                title.setFont(Some(&NSFont::boldSystemFontOfSize(13.)));
-                muted(
-                    &doc,
-                    rect(x, height - top - 40., width - x - 16., 16.),
-                    hint,
-                    mtm,
-                );
-            }
+        }
+        if strip && !rows.is_empty() {
+            let divider =
+                NSBox::initWithFrame(NSBox::alloc(mtm), rect(0., (height - 16.) / 2., 1., 16.));
+            divider.setBoxType(NSBoxType::Separator);
+            doc.addSubview(&divider);
         }
         self.actions.clear();
-        let surface = NSColor::controlBackgroundColor();
         for (index, row) in rows.iter().enumerate() {
-            let y = height - (index + 1) as f64 * ROW;
-            if history {
-                card(&doc, rect(0., y + 4., width, 52.), &surface, mtm);
-            } else if index > 0 {
-                rule(&doc, 12., y + ROW, width - 24., mtm);
+            if let RowKind::Device { platform, online } = row.kind {
+                let peer = target.flat(
+                    &doc,
+                    rect(6. + index as f64 * 32., (height - 28.) / 2., 28., 28.),
+                    "",
+                    MORE + index as isize,
+                    false,
+                );
+                device_icon(
+                    &peer,
+                    platform,
+                    online,
+                    &format!("{}\n{}", row.title, row.detail),
+                );
+                // SAFETY: more: receives the same NSButton and uses its row tag.
+                unsafe {
+                    peer.setAction(Some(sel!(more:)));
+                }
+                continue;
             }
+            let y = height - (index + 1) as f64 * row_h;
             // 所有按钮的操作按行内顺序保存，序号即视图标签。
             let first = self.actions.len() as isize;
             self.actions
                 .extend(row.buttons.iter().map(|(_, a)| a.clone()));
-            let mut right = width - 12.;
+            let mut right = width - 4.;
             let mut click = None;
             if history {
                 // SAFETY: Target 在整个应用生命周期内由主线程持有，selector 接收 NSButton。
@@ -786,7 +837,7 @@ impl Panel {
                     more.setImage(Some(&img));
                 }
                 more.setBordered(false);
-                more.setFrame(rect(right - 28., y + 16., 28., 28.));
+                more.setFrame(rect(right - 28., y + 4., 28., 28.));
                 more.setTag(MORE + index as isize);
                 more.setToolTip(Some(&ns(tr("更多操作", "More actions"))));
                 doc.addSubview(&more);
@@ -800,22 +851,18 @@ impl Panel {
                     }
                     continue;
                 }
-                let w = if crate::i18n::english() {
-                    if title.len() > 8 {
-                        144.
-                    } else {
-                        74.
-                    }
-                } else if title.chars().count() > 2 {
-                    100.
+                let w = if history {
+                    88.
+                } else if crate::i18n::english() {
+                    72.
                 } else {
-                    61.
+                    62.
                 };
                 right -= w;
                 if history {
                     target.flat(
                         &doc,
-                        rect(right, y + 14., w, 32.),
+                        rect(right, y + (row_h - 32.) / 2., w, 32.),
                         title,
                         ROWS + first + k as isize,
                         true,
@@ -823,15 +870,21 @@ impl Panel {
                 } else {
                     target.button(
                         &doc,
-                        rect(right, y + 14., w, 32.),
+                        rect(right, y + (row_h - 32.) / 2., w, 32.),
                         title,
                         ROWS + first + k as isize,
                     );
                 }
-                right -= 8.;
+                right -= 4.;
             }
-            // 类型图标使用随系统外观切换的颜色，已有缩略图保留原色。
-            let tile = rect(12., y + 12., 36., 36.);
+            if !history {
+                label(&doc, rect(0., y + 23., right, 20.), &row.title, mtm)
+                    .setToolTip(Some(&ns(&row.detail)));
+                muted(&doc, rect(0., y + 5., right, 16.), super::pin_hint(), mtm)
+                    .setToolTip(Some(&ns(&row.detail)));
+                continue;
+            }
+            let tile = rect(0., y + 8., 20., 20.);
             let thumb = row.thumb.as_ref().and_then(|path| {
                 NSImage::initWithContentsOfFile(NSImage::alloc(), &ns(&path.to_string_lossy()))
             });
@@ -840,27 +893,30 @@ impl Panel {
                 view.setImage(Some(&img));
                 doc.addSubview(&view);
             } else {
-                let (name, tint) = symbol(row.kind);
-                let base = card(&doc, tile, &tint.colorWithAlphaComponent(0.13), mtm);
-                base.setBorderWidth(0.);
-                base.setCornerRadius(10.);
-                glyph(&doc, rect(21., y + 21., 18., 18.), name, &tint, mtm);
+                glyph(&doc, rect(1., y + 9., 18., 18.), symbol(row.kind), mtm);
             }
-            let text_width = right - 60. + 8.;
-            label(&doc, rect(60., y + 30., text_width, 18.), &row.title, mtm)
-                .setFont(Some(&NSFont::systemFontOfSize(13.)));
-            muted(&doc, rect(60., y + 11., text_width, 16.), &row.detail, mtm);
-            // 点击整行复制。透明按钮放在最上层，避开右侧的其他控件。
+            let preview = ns(&format!("{}\n{}", row.title, row.detail));
+            label(&doc, rect(28., y + 8., right - 28., 20.), &row.title, mtm)
+                .setToolTip(Some(&preview));
             if let Some((tag, end)) = click {
-                target.flat(&doc, rect(0., y + 4., end - 4., 52.), "", ROWS + tag, false);
+                target
+                    .flat(
+                        &doc,
+                        rect(0., y + 1., end, row_h - 2.),
+                        "",
+                        ROWS + tag,
+                        false,
+                    )
+                    .setToolTip(Some(&preview));
             }
         }
         self.rows = rows;
         self.scroll.setDocumentView(Some(&doc));
-        clip.scrollToPoint(NSPoint::new(
-            0.,
-            (height - viewport.size.height - offset).max(0.),
-        ));
+        clip.scrollToPoint(if strip {
+            NSPoint::new(viewport.origin.x.min((width - size.width).max(0.)), 0.)
+        } else {
+            NSPoint::new(0., (height - size.height - offset).max(0.))
+        });
         self.scroll.reflectScrolledClipView(&clip);
     }
 }

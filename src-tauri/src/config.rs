@@ -11,23 +11,21 @@ use crate::error::AppResult;
 pub const DEFAULT_PORT: u16 = 41830;
 pub const DEFAULT_POLL_MS: u64 = 300;
 pub const DEFAULT_HISTORY_LIMIT_MB: u64 = 256;
+const DEFAULT_RECEIVE_LIMIT_GB: u32 = 5;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Language {
-    #[serde(alias = "zh-CN", alias = "zh_CN")]
-    Zh,
-    #[serde(alias = "en-US", alias = "en_US")]
-    En,
-    #[default]
-    #[serde(other)]
-    System,
+// 手动填写的上限无效时，仅回退这一项，保留同步开关等其他设置。
+fn read_receive_limit<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u32, D::Error> {
+    let value = serde_json::Value::deserialize(de)?;
+    Ok(value
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(DEFAULT_RECEIVE_LIMIT_GB))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub language: Language,
     /// 设备显示名（默认取主机名）
     pub device_name: String,
     /// TCP 监听端口
@@ -40,6 +38,7 @@ pub struct Settings {
     /// 历史索引、正文、图片和缩略图合计上限（MiB）。
     pub history_limit_mb: u64,
     /// 接收目录上限（GiB），超限拒绝下载，不清理用户文件。
+    #[serde(deserialize_with = "read_receive_limit")]
     pub receive_limit_gb: u32,
     /// 开机自启
     pub autostart: bool,
@@ -57,13 +56,12 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            language: Language::System,
             device_name: default_device_name(),
             port: DEFAULT_PORT,
             poll_interval_ms: DEFAULT_POLL_MS,
             receive_dir: default_receive_dir().to_string_lossy().into_owned(),
             history_limit_mb: DEFAULT_HISTORY_LIMIT_MB,
-            receive_limit_gb: 5,
+            receive_limit_gb: DEFAULT_RECEIVE_LIMIT_GB,
             autostart: false,
             sync_enabled: true,
             tailscale_discovery: true,
@@ -86,7 +84,7 @@ pub fn default_device_name() -> String {
     {
         return name;
     }
-    hostname().unwrap_or_else(|| "我的设备".into())
+    hostname().unwrap_or_else(|| crate::i18n::tr("我的设备", "My device").into())
 }
 
 fn hostname() -> Option<String> {
@@ -169,7 +167,7 @@ pub(crate) fn valid_device_name(name: &str) -> bool {
     !name.is_empty() && name.chars().count() <= 32 && !name.chars().any(char::is_control)
 }
 
-/// 运行期配置容器：读写都加锁，支持设置页热更新
+/// 运行期配置容器：读写都加锁，支持菜单热更新
 pub struct Config {
     pub data_dir: PathBuf,
     settings: RwLock<Settings>,
@@ -196,9 +194,6 @@ impl Config {
         };
         // 环境变量覆盖（仅开发调试用）
         let mut settings = settings;
-        if settings.receive_limit_gb == 0 {
-            settings.receive_limit_gb = Settings::default().receive_limit_gb;
-        }
         if let Some(p) = runtime_var("PORT").and_then(|s| s.to_str()?.parse().ok()) {
             settings.port = p;
         }
@@ -244,21 +239,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn language_is_optional_and_persists_without_resetting_settings() {
+    fn old_language_preference_is_ignored_without_resetting_other_settings() {
         let dir = tempfile::tempdir().unwrap();
-        for raw in [
-            r#"{"receive_limit_gb":9}"#,
-            r#"{"language":"fr","receive_limit_gb":9}"#,
-        ] {
-            std::fs::write(dir.path().join("settings.json"), raw).unwrap();
+        let path = dir.path().join("settings.json");
+        for language in ["zh", "en", "fr", "system"] {
+            let old = serde_json::json!({"language": language, "receive_limit_gb":9});
+            std::fs::write(&path, old.to_string()).unwrap();
             let cfg = Config::load(dir.path()).unwrap();
-            assert_eq!(cfg.get().language, Language::System);
-            for language in [Language::En, Language::Zh, Language::System] {
-                cfg.update(|s| s.language = language).unwrap();
-                let saved = Config::load(dir.path()).unwrap().get();
-                assert_eq!(saved.language, language);
-                assert_eq!(saved.receive_limit_gb, 9);
-            }
+            cfg.update(|s| s.sync_enabled = false).unwrap();
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert!(saved.get("language").is_none());
+            assert_eq!(saved["receive_limit_gb"], 9);
+        }
+    }
+
+    #[test]
+    fn receive_limit_is_loaded_from_file_without_resetting_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(&file, r#"{"sync_enabled":false}"#).unwrap();
+        assert_eq!(Config::load(dir.path()).unwrap().get().receive_limit_gb, 5);
+        for (value, expected) in [
+            ("12", 12),
+            ("0", 5),
+            ("-1", 5),
+            ("1.5", 5),
+            ("4294967296", 5),
+            (r#""12 GB""#, 5),
+        ] {
+            let raw = format!(r#"{{"sync_enabled":false,"receive_limit_gb":{value}}}"#);
+            std::fs::write(&file, &raw).unwrap();
+            let cfg = Config::load(dir.path()).unwrap().get();
+            assert_eq!(cfg.receive_limit_gb, expected);
+            assert!(!cfg.sync_enabled);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), raw);
         }
     }
 

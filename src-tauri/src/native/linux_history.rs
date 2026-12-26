@@ -1,5 +1,5 @@
-//! 历史窗口只对已有的预览做筛选，不读取正文或重新解码缩略图。
-use super::{class, icon, text, Action, Content, Core, Page, Row, DESKTOP};
+//! 历史菜单只对已有的预览做筛选，不读取正文或重新解码缩略图。
+use super::{class, icon, text, Action, Core, Page, Row, DESKTOP};
 use crate::commands::{self, Filter, RowKind};
 use crate::i18n::tr;
 use gtk::{
@@ -14,8 +14,7 @@ use std::sync::Arc;
 
 pub(super) struct History {
     search: gtk::SearchEntry,
-    tabs: Vec<(Filter, gtk::RadioButton)>,
-    count: gtk::Label,
+    category: gtk::ComboBoxText,
     scroll: gtk::ScrolledWindow,
     empty: gtk::Box,
     hint: gtk::Label,
@@ -28,11 +27,8 @@ fn with_history(f: impl FnOnce(&History, &[(Row, gtk::Box)], &Arc<Core>)) {
         let Some(desktop) = desktop.as_ref() else {
             return;
         };
-        let Some(panel) = &desktop.windows[Page::History as usize] else {
-            return;
-        };
-        if let Content::History(history) = &panel.content {
-            f(history, &panel.rows, &desktop.core);
+        if let Some(menu) = &desktop.menu {
+            f(&menu.history, &menu.clips.rows, &desktop.core);
         }
     });
 }
@@ -45,17 +41,13 @@ fn refilter() {
 }
 
 impl History {
-    pub(super) fn new(window: &gtk::Window, list: &gtk::Box, overlay: &gtk::Overlay) -> Self {
-        class(window, "ds-history");
+    pub(super) fn new(window: &gtk::Window, list: &gtk::Box, parent: &gtk::Box) -> Self {
         let root = gtk::Box::new(Vertical, 0);
-        overlay.add(&root);
-        let head = gtk::Box::new(Vertical, 12);
+        class(&root, "ds-history");
+        parent.add(&root);
+        let head = gtk::Box::new(Horizontal, 4);
         class(&head, "clip-head");
         root.add(&head);
-        let top = gtk::Box::new(Horizontal, 12);
-        top.add(&super::logo(window, 40));
-        let title = text(crate::native::history_heading(), "ds-name");
-        top.add(&title);
         let search = gtk::SearchEntry::new();
         search.set_valign(Align::Center);
         search.set_width_chars(11);
@@ -67,56 +59,44 @@ impl History {
         )));
         search.set_max_length(180);
         search.connect_changed(|_| refilter());
-        top.add(&search);
-        head.add(&top);
-        let bar = gtk::Box::new(Horizontal, 4);
-        let mut tabs = Vec::new();
-        for (kind, title) in Filter::tabs() {
-            let tab = match tabs.first() {
-                None => gtk::RadioButton::with_label(title),
-                Some((_, first)) => gtk::RadioButton::with_label_from_widget(first, title),
-            };
-            tab.set_mode(false);
-            class(&tab, "clip-tab");
-            tab.connect_toggled(|b| {
-                if b.is_active() {
-                    refilter();
-                }
-            });
-            bar.add(&tab);
-            tabs.push((kind, tab));
+        head.add(&search);
+        let category = gtk::ComboBoxText::new();
+        for (_, title) in Filter::tabs() {
+            category.append_text(title);
         }
-        let count = text("", "ds-muted");
-        count.set_xalign(1.0);
-        bar.add(&count);
-        head.add(&bar);
+        category.set_active(Some(0));
+        category.set_tooltip_text(Some(tr("按类型筛选", "Filter by type")));
+        category.connect_changed(|_| refilter());
+        head.add(&category);
 
         let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scroll.set_min_content_height(168);
+        scroll.set_propagate_natural_height(true);
+        scroll.set_max_content_height(196);
+        scroll.set_min_content_height(44);
         scroll.set_vexpand(true);
-        list.set_spacing(7);
         class(list, "clip-list");
         scroll.add(list);
         root.add(&scroll);
-        let empty = gtk::Box::new(Vertical, 12);
+        let empty = gtk::Box::new(Vertical, 6);
+        empty.set_margin_top(10);
+        empty.set_margin_bottom(10);
         empty.set_valign(Align::Center);
         empty.set_vexpand(true);
         class(&empty, "clip-empty");
         let empty_icon = icon("edit-paste-symbolic", 30);
         empty_icon.set_halign(Align::Center);
-        class(&empty_icon, "clip-empty-icon");
         empty.add(&empty_icon);
         let hint = gtk::Label::new(None);
         empty.add(&hint);
         let reset = gtk::Button::with_label(tr("清除筛选", "Clear filters"));
         class(&reset, "ds-accent");
         reset.set_halign(Align::Center);
-        let all = tabs[0].1.clone();
+        let all = category.clone();
         let entry = search.clone();
         reset.connect_clicked(move |_| {
             entry.set_text("");
-            all.set_active(true);
+            all.set_active(Some(0));
             all.grab_focus();
         });
         empty.add(&reset);
@@ -127,7 +107,7 @@ impl History {
             area.set_no_show_all(true);
         }
         // GTK 3 会隐藏获得焦点的搜索框的占位文字。
-        gtk::prelude::GtkWindowExt::set_focus(window, Some(&tabs[0].1));
+        category.grab_focus();
         let entry = search.clone();
         window.connect_key_press_event(move |_, e| {
             if e.state().contains(gdk::ModifierType::CONTROL_MASK)
@@ -145,14 +125,14 @@ impl History {
                 if let Some((row, _)) = rows.iter().find(|(_, w)| w.is_visible()) {
                     if !row.kind.pending() {
                         commands::perform(core, Page::History, Action::Paste(row.id.clone()));
+                        super::post(super::Event::Dismiss);
                     }
                 }
             });
         });
         Self {
             search,
-            tabs,
-            count,
+            category,
             scroll,
             empty,
             hint,
@@ -160,12 +140,16 @@ impl History {
         }
     }
 
+    pub(super) fn focus_search(&self) {
+        self.search.grab_focus();
+    }
+
     pub(super) fn escape(&self) -> bool {
         if !self.search.text().is_empty() {
             self.search.set_text("");
             true
-        } else if !self.tabs[0].1.is_active() {
-            self.tabs[0].1.set_active(true);
+        } else if self.category.active() != Some(0) {
+            self.category.set_active(Some(0));
             true
         } else {
             false
@@ -174,10 +158,10 @@ impl History {
 
     pub(super) fn filter(&self, rows: &[(Row, gtk::Box)]) {
         let filter = self
-            .tabs
-            .iter()
-            .find(|(_, b)| b.is_active())
-            .map_or(Filter::All, |(k, _)| *k);
+            .category
+            .active()
+            .and_then(|i| Filter::tabs().get(i as usize).map(|(kind, _)| *kind))
+            .unwrap_or(Filter::All);
         let query = self.search.text().trim().to_lowercase();
         let mut n = 0;
         for (row, widget) in rows {
@@ -185,7 +169,6 @@ impl History {
             widget.set_visible(show);
             n += usize::from(show);
         }
-        self.count.set_text(&tr_format!("{n} 条记录", "Items: {n}"));
         self.scroll.set_visible(n != 0);
         self.empty.set_visible(n == 0);
         if n == 0 {
@@ -204,24 +187,24 @@ fn preview(row: &Row, scale: i32) -> gtk::Image {
     if let Some(surface) = row
         .thumb
         .as_ref()
-        .and_then(|path| Pixbuf::from_file_at_scale(path, 36 * scale, 36 * scale, true).ok())
+        .and_then(|path| Pixbuf::from_file_at_scale(path, 20 * scale, 20 * scale, true).ok())
         .and_then(|pix| pix.create_surface(scale, None::<&gdk::Window>))
     {
         let image = gtk::Image::from_surface(Some(&surface));
-        image.set_size_request(36, 36);
+        image.set_size_request(20, 20);
         return image;
     }
-    let (name, tint) = match row.kind {
-        RowKind::Link => ("web-browser-symbolic", "clip-link"),
-        RowKind::Path => ("folder-symbolic", "clip-file"),
-        RowKind::Image { .. } => ("image-x-generic-symbolic", "clip-image"),
-        RowKind::Files { .. } => ("text-x-generic-symbolic", "clip-file"),
-        _ => ("format-justify-left-symbolic", "clip-text"),
+    let name = match row.kind {
+        RowKind::Link => "web-browser-symbolic",
+        RowKind::Path => "folder-symbolic",
+        RowKind::Image { .. } => "image-x-generic-symbolic",
+        RowKind::Files { .. } => "text-x-generic-symbolic",
+        _ => "format-justify-left-symbolic",
     };
-    let image = icon(name, 18);
+    let image = icon(name, 16);
     image.set_valign(Align::Center);
     class(&image, "ds-icon");
-    class(&image, tint);
+    image.set_size_request(20, 20);
     image
 }
 
@@ -237,12 +220,18 @@ fn more(core: &Arc<Core>, row: &Row) -> gtk::MenuButton {
     // 只有打开菜单时才创建操作按钮。动作绑定记录 ID，而非筛选后的行号。
     let core = core.clone();
     let actions = row.buttons.clone();
+    let detail = row.detail.clone();
     popup.connect_show(move |popup| {
         if popup.child().is_some() {
             return;
         }
         let items = gtk::Box::new(Vertical, 2);
         items.set_margin(5);
+        let source = text(&detail, "ds-muted");
+        source.set_max_width_chars(32);
+        source.set_margin(8);
+        source.set_tooltip_text(Some(&detail));
+        items.add(&source);
         for (_, action) in &actions {
             let (title, symbol) = match action {
                 Action::Resend(_) => (
@@ -283,29 +272,25 @@ fn more(core: &Arc<Core>, row: &Row) -> gtk::MenuButton {
 pub(super) fn item(core: &Arc<Core>, row: &Row, scale: i32) -> gtk::Box {
     let line = gtk::Box::new(Horizontal, 0);
     class(&line, "clip-row");
-    let body = gtk::Box::new(Horizontal, 12);
+    let body = gtk::Box::new(Horizontal, 8);
     body.add(&preview(row, scale));
-    let info = gtk::Box::new(Vertical, 2);
-    let title = text(&row.title, "clip-title");
+    let title = super::label(&row.title);
     if matches!(
         row.kind,
         RowKind::Path | RowKind::Link | RowKind::Files { .. }
     ) {
         title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
     }
-    info.add(&title);
-    info.add(&text(&row.detail, "ds-muted"));
-    body.add(&info);
+    body.add(&title);
+    let preview = format!("{}\n{}", row.title, row.detail);
     let more = more(core, row);
     if row.kind.pending() {
         class(&body, "clip-pending");
-        body.set_tooltip_text(Some(&row.title));
+        body.set_tooltip_text(Some(&preview));
         line.add(&body);
         if let Some((title, action @ Action::Paste(_))) = row.buttons.first() {
             let download = super::button(core, Page::History, title, action.clone());
             class(&download, "clip-download");
-            download.set_image(Some(&icon("folder-download-symbolic", 16)));
-            download.set_always_show_image(true);
             download.set_valign(Align::Center);
             line.add(&download);
         }
@@ -319,16 +304,14 @@ pub(super) fn item(core: &Arc<Core>, row: &Row, scale: i32) -> gtk::Box {
         copy.set_tooltip_text(Some(&tr_format!(
             "点击复制\n{}",
             "Click to copy\n{}",
-            row.title
+            preview
         )));
-        let glyph = icon("edit-copy-symbolic", 16);
-        class(&glyph, "clip-glyph");
-        body.add(&glyph);
         copy.add(&body);
         let core = core.clone();
         let id = row.id.clone();
         copy.connect_clicked(move |_| {
-            commands::perform(&core, Page::History, Action::Paste(id.clone()))
+            commands::perform(&core, Page::History, Action::Paste(id.clone()));
+            super::post(super::Event::Dismiss);
         });
         let menu = more.clone();
         copy.connect_button_press_event(move |_, e| {

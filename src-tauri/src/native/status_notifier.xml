@@ -5,7 +5,7 @@
     <property name="Title" type="s" access="read"/>
     <signal name="NewTitle"/>
     <property name="Status" type="s" access="read"/>
-    <property name="WindowId" type="u" access="read"/>
+    <property name="WindowId" type="i" access="read"/>
     <property name="IconName" type="s" access="read"/>
     <property name="IconPixmap" type="a(iiay)" access="read"/>
     <property name="Menu" type="o" access="read"/>

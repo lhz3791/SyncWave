@@ -99,7 +99,6 @@ fn start() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&dir)?;
     init_log(&dir);
     let cfg = Arc::new(config::Config::load(&dir)?);
-    i18n::apply(cfg.get().language);
     let identity = Arc::new(identity::Identity::load_or_create(&dir)?);
     let peers = Arc::new(peers::PeerStore::load(&dir)?);
     if !multi {

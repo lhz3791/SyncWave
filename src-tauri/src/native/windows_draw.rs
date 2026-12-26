@@ -25,7 +25,6 @@ fn rgb(color: u32) -> u32 {
 #[derive(Clone, Copy)]
 pub(super) struct Theme {
     pub bg: u32,
-    pub card: u32,
     pub edge: u32,
     pub text: u32,
     pub muted: u32,
@@ -40,28 +39,15 @@ impl Theme {
     pub fn new(dark: bool) -> Self {
         let pick = |light, night| if dark { night } else { light };
         Self {
-            bg: pick(0xf3f6f8, 0x131c24),
-            card: pick(0xffffff, 0x1e2a35),
-            edge: pick(0xe2e8eb, 0x33404b),
-            text: pick(0x25323b, 0xecf1f4),
-            muted: pick(0x586570, 0xb0bdc6),
+            bg: pick(0xffffff, 0x1b1d1f),
+            edge: pick(0xe5e7e7, 0x353839),
+            text: pick(0x282d30, 0xefefef),
+            muted: pick(0x63696c, 0xb2b6b8),
             accent: pick(0x006c5a, 0x72dcc6),
             soft: pick(0xdaf6ef, 0x193d3c),
             switch_on: pick(0x00846c, 0x1fb196),
             off: pick(0xb8c1c7, 0x58636d),
             dark,
-        }
-    }
-
-    /// Background and glyph color for each clipboard type.
-    pub fn tile(self, icon: &Icon) -> (u32, u32) {
-        let pick = |light, night| if self.dark { night } else { light };
-        match icon {
-            Icon::Text => pick((0xf1eafe, 0x7442c7), (0x342f4e, 0xc3a1ff)),
-            Icon::Link => pick((0xe6f1ff, 0x1f64cc), (0x203953, 0x7abaff)),
-            Icon::Folder | Icon::File => pick((0xfff1db, 0x9b5900), (0x403b31, 0xffbc63)),
-            Icon::Image => pick((0xfce8f0, 0xb03365), (0x432d40, 0xfa93bb)),
-            _ => (self.soft, self.accent),
         }
     }
 }
@@ -98,8 +84,6 @@ pub(super) struct Canvas {
     pub body: HFONT,
     pub small: HFONT,
     pub bold: HFONT,
-    pub label: HFONT,
-    pub title: HFONT,
     pub t: Theme,
 }
 
@@ -127,8 +111,6 @@ impl Canvas {
             body: ui_font(15, 400),
             small: ui_font(13, 400),
             bold: ui_font(15, 600),
-            label: ui_font(13, 600),
-            title: ui_font(20, 600),
         };
         canvas.apply_theme(hwnd);
         canvas.rect(Area(0, 0, width, height), t.bg);
@@ -175,9 +157,6 @@ impl Canvas {
             );
         }
     }
-    pub fn card(&self, a: Area) {
-        self.round(a, 12, self.t.card, self.t.edge);
-    }
     pub fn measure(&self, text: &str, font: HFONT) -> i32 {
         let mut size: SIZE = unsafe { zeroed() };
         let buf = wide(text);
@@ -200,6 +179,19 @@ impl Canvas {
             );
         }
     }
+    pub fn symbol(&self, area: Area, bytes: &[u8], color: u32) {
+        let edge = px(crate::native::SYMBOL_SIZE) as u32;
+        let mut image = image::load_from_memory(bytes)
+            .expect("settings symbol")
+            .resize_exact(edge, edge, image::imageops::FilterType::Triangle)
+            .into_rgba8();
+        let [_, r, g, b] = color.to_be_bytes();
+        for pixel in image.pixels_mut() {
+            pixel.0[..3].copy_from_slice(&[r, g, b]);
+        }
+        self.image(area, &image, self.t.bg);
+    }
+
     pub fn image(&self, a: Area, image: &image::RgbaImage, bg: u32) {
         let mut pixels = image.clone();
         for p in pixels.pixels_mut() {
@@ -263,12 +255,21 @@ impl Canvas {
             };
             use Icon::*;
             match glyph {
-                Device => {
-                    box_(1, 2, 19, 15);
-                    line(&[(10, 15), (10, 18)]);
-                    line(&[(5, 18), (16, 18)]);
+                Chevron => line(&[(5, 8), (10, 13), (15, 8)]),
+                Power => {
+                    line(&[(10, 2), (10, 10)]);
+                    line(&[
+                        (6, 5),
+                        (3, 8),
+                        (3, 13),
+                        (6, 16),
+                        (10, 17),
+                        (14, 16),
+                        (17, 13),
+                        (17, 8),
+                        (14, 5),
+                    ]);
                 }
-                Edit => line(&[(3, 17), (4, 13), (14, 3), (17, 6), (7, 16), (3, 17)]),
                 Check => line(&[(2, 10), (8, 16), (18, 4)]),
                 Close => {
                     line(&[(4, 4), (16, 16)]);
@@ -279,11 +280,6 @@ impl Canvas {
                     line(&[(12, 12), (18, 18)]);
                 }
                 Folder => line(&[(1, 16), (1, 4), (8, 4), (10, 6), (18, 6), (18, 16), (1, 16)]),
-                Drive => {
-                    box_(2, 4, 19, 17);
-                    line(&[(2, 11), (18, 11)]);
-                    line(&[(5, 14), (8, 14)]);
-                }
                 File => {
                     box_(3, 1, 17, 19);
                     line(&[(6, 6), (14, 6)]);
@@ -304,65 +300,10 @@ impl Canvas {
                     circle(6, 7, 2);
                     line(&[(2, 16), (11, 8), (17, 14)]);
                 }
-                Copy => {
-                    box_(5, 5, 17, 19);
-                    line(&[(4, 14), (2, 14), (2, 2), (13, 2), (13, 4)]);
-                    line(&[(8, 10), (14, 10)]);
-                    line(&[(8, 13), (13, 13)]);
-                }
                 More => {
                     for dx in [4, 10, 16] {
                         self.round(Area(x + dx - 1, y + 9, 3, 3), 2, color, color);
                     }
-                }
-                Sync => {
-                    Arc(
-                        dc,
-                        px(x + 2),
-                        px(y + 2),
-                        px(x + 18),
-                        px(y + 18),
-                        px(x + 16),
-                        px(y + 4),
-                        px(x + 17),
-                        px(y + 14),
-                    );
-                    line(&[(11, 5), (16, 5), (16, 0)]);
-                }
-                Power => {
-                    Arc(
-                        dc,
-                        px(x + 2),
-                        px(y + 2),
-                        px(x + 18),
-                        px(y + 18),
-                        px(x + 6),
-                        px(y + 2),
-                        px(x + 14),
-                        px(y + 2),
-                    );
-                    line(&[(10, 0), (10, 11)]);
-                }
-                Bell => {
-                    line(&[
-                        (2, 15),
-                        (4, 12),
-                        (5, 6),
-                        (8, 3),
-                        (12, 3),
-                        (15, 6),
-                        (16, 12),
-                        (18, 15),
-                        (2, 15),
-                    ]);
-                    line(&[(8, 18), (12, 18)]);
-                }
-                Network => {
-                    box_(6, 1, 14, 7);
-                    box_(1, 13, 8, 19);
-                    box_(12, 13, 19, 19);
-                    line(&[(4, 13), (4, 10), (15, 10), (15, 13)]);
-                    line(&[(10, 7), (10, 11)]);
                 }
             }
             SelectObject(dc, brush);
@@ -373,37 +314,24 @@ impl Canvas {
 }
 
 pub(super) enum Icon {
-    Device,
-    Edit,
+    Chevron,
     Check,
+    Power,
     Close,
     Search,
     Folder,
-    Drive,
     File,
     Text,
     Link,
     Image,
-    Copy,
     More,
-    Sync,
-    Power,
-    Bell,
-    Network,
 }
 
 impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {
             DeleteDC(self.dc);
-            for object in [
-                self.bitmap,
-                self.body,
-                self.small,
-                self.bold,
-                self.label,
-                self.title,
-            ] {
+            for object in [self.bitmap, self.body, self.small, self.bold] {
                 DeleteObject(object);
             }
         }
@@ -418,8 +346,8 @@ pub(super) unsafe fn detach(hwnd: HWND) {
 pub(super) unsafe fn edit_color(hwnd: HWND, dc: HDC) -> LRESULT {
     let t = Theme::new(!GetPropW(hwnd, DARK).is_null());
     SetTextColor(dc, rgb(t.text));
-    SetBkColor(dc, rgb(t.card));
-    SetDCBrushColor(dc, rgb(t.card));
+    SetBkColor(dc, rgb(t.bg));
+    SetDCBrushColor(dc, rgb(t.bg));
     GetStockObject(DC_BRUSH) as _
 }
 

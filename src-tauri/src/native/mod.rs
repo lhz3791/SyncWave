@@ -5,10 +5,61 @@ pub(crate) mod autostart;
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod platform;
 
-use crate::{i18n::tr, state::Core};
+use crate::{
+    commands::{Action, DevicePlatform},
+    i18n::tr,
+    state::Core,
+};
 use std::sync::Arc;
 
 pub(crate) use platform::run;
+
+// 托盘菜单按逻辑像素布局，历史列表和设备设置共享菜单宽度。
+const PANEL_W: i32 = 328;
+#[cfg(not(target_os = "linux"))]
+const PANEL_H: i32 = 252;
+#[cfg(not(target_os = "linux"))]
+const SETTINGS_WIDTH: i32 = PANEL_W;
+#[cfg(not(target_os = "linux"))]
+const SETTINGS_HEIGHT: i32 = 152;
+const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+const SYMBOL_SIZE: i32 = 14;
+
+impl DevicePlatform {
+    fn symbol(self) -> &'static [u8] {
+        match self {
+            Self::Linux => include_bytes!("symbols/linux.png"),
+            Self::Windows => include_bytes!("symbols/windows.png"),
+            Self::MacOS => include_bytes!("symbols/macos.png"),
+            Self::Other => include_bytes!("symbols/computer.png"),
+        }
+    }
+}
+
+fn settings_icon(action: &Action) -> Option<&'static [u8]> {
+    match action {
+        Action::ReceiveDir => Some(include_bytes!("symbols/folder.png")),
+        Action::Discover => Some(include_bytes!("symbols/find.png")),
+        Action::Pair(_) => Some(include_bytes!("symbols/pair.png")),
+        Action::Unpair(_) => Some(include_bytes!("symbols/unpair.png")),
+        _ => None,
+    }
+}
+
+fn local_tip(name: &str) -> String {
+    format!(
+        "{name}\n{}",
+        tr("本机 · 点击修改名称", "This device · Click to rename")
+    )
+}
+
+fn folder_tip(path: &str) -> String {
+    format!("{}\n{path}", tr("打开接收目录", "Open download folder"))
+}
+
+fn pin_hint() -> &'static str {
+    tr("仅当两端 PIN 一致时确认", "Confirm only if both PINs match")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -16,48 +67,35 @@ pub(crate) enum Page {
     Settings,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Page {
-    fn title(self) -> &'static str {
+    #[cfg(target_os = "macos")]
+    fn width(self) -> i32 {
         match self {
-            Self::History => tr("历史", "History"),
-            Self::Settings => tr("设置", "Settings"),
+            Self::History => PANEL_W,
+            Self::Settings => SETTINGS_WIDTH,
+        }
+    }
+
+    fn height(self) -> i32 {
+        match self {
+            Self::History => PANEL_H,
+            Self::Settings => SETTINGS_HEIGHT,
         }
     }
 }
 
-fn tray_labels() -> [&'static str; 3] {
-    [
-        Page::History.title(),
-        Page::Settings.title(),
-        tr("退出", "Quit"),
-    ]
-}
-
-fn tray_event(id: i32) -> Option<Event> {
-    match id {
-        1 => Some(Event::Open(Page::History)),
-        2 => Some(Event::Open(Page::Settings)),
-        3 => Some(Event::Quit),
-        _ => None,
-    }
-}
-
-fn history_heading() -> &'static str {
-    tr("剪贴板历史", "Clipboard history")
-}
-
-fn language_button() -> &'static str {
-    tr("English", "简体中文")
-}
-
 pub(crate) enum Event {
-    LanguageChanged,
+    #[cfg(target_os = "linux")]
+    Tray(i32, i32),
+    #[cfg(any(target_os = "linux", windows))]
+    ContextMenu,
+    Dismiss,
     Open(Page),
     Changed(Page),
     Status(Page, String),
     Notice(String, String),
-    CheckUpdate,
-    UpdatePrompt(crate::update::Prompt),
+    Upgrade,
     Quit,
 }
 
@@ -74,18 +112,24 @@ fn ready(core: &Arc<Core>, initial: Option<Page>) {
     }
 }
 
-/// 只有设置窗口存活期间主动发现，关闭时立即取消定时器。
+/// 仅在托盘菜单打开期间发现设备并检查版本。
 struct Discovery(tokio::task::JoinHandle<()>);
 
 impl Discovery {
     fn start(core: &Arc<Core>) -> Self {
         let core = core.clone();
         Self(tokio::spawn(async move {
+            let mut updates = tokio::time::interval(std::time::Duration::from_secs(1800));
+            let mut discovery = tokio::time::interval(std::time::Duration::from_secs(12));
             loop {
-                core.request_discovery();
-                tokio::time::sleep(std::time::Duration::from_secs(12)).await;
-                core.registry.prune_stale();
-                core.emit_devices();
+                tokio::select! {
+                    _ = updates.tick() => crate::update::probe(&core),
+                    _ = discovery.tick() => {
+                        core.request_discovery();
+                        core.registry.prune_stale();
+                        core.emit_devices();
+                    }
+                }
             }
         }))
     }

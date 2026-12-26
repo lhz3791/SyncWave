@@ -80,36 +80,88 @@ unsafe fn add_tray(hwnd: HWND, icon: HICON) -> bool {
     Shell_NotifyIconW(NIM_ADD, &data) != 0
 }
 
-unsafe fn menu(hwnd: HWND) {
-    let menu = CreatePopupMenu();
-    for (i, title) in super::tray_labels().into_iter().enumerate() {
-        if i == 2 {
-            AppendMenuW(menu, MF_SEPARATOR, 0, null());
+struct Menu {
+    hwnd: HWND,
+    panels: [Panel; 2],
+}
+
+impl Menu {
+    unsafe fn new(host: HWND, core: &Arc<Core>) -> io::Result<Self> {
+        let mut point: POINT = zeroed();
+        GetCursorPos(&mut point);
+        let mut monitor: MONITORINFO = zeroed();
+        monitor.cbSize = size_of::<MONITORINFO>() as _;
+        if GetMonitorInfoW(
+            MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST),
+            &mut monitor,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
         }
-        AppendMenuW(menu, MF_STRING, i + 1, wide(title).as_ptr());
+        let area = monitor.rcWork;
+        let settings = Page::Settings.height();
+        let history = Page::History
+            .height()
+            .min(((area.bottom - area.top - 12) * 96 / px(96) - settings).max(108));
+        let w = px(super::PANEL_W) + 2 * GetSystemMetrics(SM_CXBORDER);
+        let h = px(history + settings) + 2 * GetSystemMetrics(SM_CYBORDER);
+        let x = (point.x - w / 2).clamp(area.left, (area.right - w).max(area.left));
+        let y = if point.y + h + 4 <= area.bottom {
+            point.y + 4
+        } else {
+            (point.y - h - 4).max(area.top)
+        };
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            CLASS,
+            w!("SyncWave"),
+            WS_POPUP | WS_BORDER | WS_CLIPCHILDREN,
+            x,
+            y,
+            w,
+            h,
+            host,
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        if hwnd.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let result = (|| -> io::Result<[Panel; 2]> {
+            Ok([
+                Panel::new(core, Page::History, hwnd, 0, history)?,
+                Panel::new(core, Page::Settings, hwnd, history, settings)?,
+            ])
+        })();
+        let mut panels = match result {
+            Ok(p) => p,
+            Err(e) => {
+                DestroyWindow(hwnd);
+                return Err(e);
+            }
+        };
+        for panel in &mut panels {
+            panel.refresh(core);
+        }
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+        Ok(Self { hwnd, panels })
     }
-    let mut p = zeroed();
-    GetCursorPos(&mut p);
-    SetForegroundWindow(hwnd);
-    let choice = TrackPopupMenu(
-        menu,
-        TPM_RETURNCMD | TPM_RIGHTBUTTON,
-        p.x,
-        p.y,
-        0,
-        hwnd,
-        null(),
-    );
-    DestroyMenu(menu);
-    PostMessageW(hwnd, WM_NULL, 0, 0);
-    if let Some(event) = super::tray_event(choice) {
-        post(event);
+}
+
+impl Drop for Menu {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.hwnd);
+        }
     }
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        TRAY if matches!(lp as u32, WM_RBUTTONUP | WM_LBUTTONUP | WM_CONTEXTMENU) => menu(hwnd),
+        TRAY if lp as u32 == WM_LBUTTONUP => post(Event::Open(Page::History)),
+        TRAY if matches!(lp as u32, WM_RBUTTONUP | WM_CONTEXTMENU) => post(Event::ContextMenu),
         // 将同步的子控件回调交回主循环，避免嵌套窗口消息重入 Panel。
         WM_COMMAND => {
             PostMessageW(hwnd, COMMAND, wp, lp);
@@ -123,6 +175,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_CONTEXTMENU if wp != hwnd as usize => {
             PostMessageW(hwnd, CONTEXT, wp, 0);
+        }
+        WM_ACTIVATE
+            if wp & 0xffff == WA_INACTIVE as usize
+                && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_POPUP != 0 =>
+        {
+            PostMessageW(hwnd, CLOSE, 0, 0);
+            return DefWindowProcW(hwnd, msg, wp, lp);
         }
         WM_PAINT => draw::paint(hwnd, hwnd),
         WM_DRAWITEM | WM_ERASEBKGND => return 1,
@@ -192,7 +251,7 @@ pub(crate) fn run(
         let _ = RESTART.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         let (tx, rx) = mpsc::channel();
         let _ = SINK.set((host as usize, tx));
-        let mut panels: [Option<Panel>; 2] = [None, None];
+        let mut menu: Option<Menu> = None;
         super::ready(&core, initial);
         let mut msg: MSG = zeroed();
         'pump: while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -200,23 +259,51 @@ pub(crate) fn run(
                 while let Ok(event) = rx.try_recv() {
                     match event {
                         Event::Open(page) => {
-                            let slot = &mut panels[page as usize];
-                            if slot.is_none() {
-                                *slot = Some(Panel::new(&core, page)?);
+                            if menu.is_none() {
+                                menu = Some(Menu::new(host, &core)?);
                             }
-                            let p = slot.as_mut().unwrap();
-                            p.refresh(&core);
-                            ShowWindow(p.hwnd, SW_RESTORE);
-                            SetForegroundWindow(p.hwnd);
+                            let popup = menu.as_ref().unwrap();
+                            SetForegroundWindow(popup.hwnd);
+                            if page == Page::History {
+                                popup.panels[0].focus_search();
+                            }
+                        }
+                        Event::ContextMenu => {
+                            menu.take();
+                            let popup = CreatePopupMenu();
+                            if popup.is_null() {
+                                continue;
+                            }
+                            let mut point: POINT = zeroed();
+                            GetCursorPos(&mut point);
+                            AppendMenuW(popup, MF_STRING, 1, wide(tr("退出", "Quit")).as_ptr());
+                            SetForegroundWindow(host);
+                            let choice = TrackPopupMenu(
+                                popup,
+                                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                                point.x,
+                                point.y,
+                                0,
+                                host,
+                                null(),
+                            );
+                            DestroyMenu(popup);
+                            PostMessageW(host, WM_NULL, 0, 0);
+                            if choice == 1 {
+                                break 'pump;
+                            }
+                        }
+                        Event::Dismiss => {
+                            menu.take();
                         }
                         Event::Changed(page) => {
-                            if let Some(p) = &mut panels[page as usize] {
-                                p.refresh(&core);
+                            if let Some(popup) = &mut menu {
+                                popup.panels[page as usize].refresh(&core);
                             }
                         }
                         Event::Status(page, text) => {
-                            if let Some(p) = &mut panels[page as usize] {
-                                p.status(&core, &text);
+                            if let Some(popup) = &mut menu {
+                                popup.panels[page as usize].status(&core, &text);
                             }
                         }
                         Event::Notice(title, text) => {
@@ -227,58 +314,42 @@ pub(crate) fn run(
                             copy_text(&mut data.szInfo, &text);
                             Shell_NotifyIconW(NIM_MODIFY, &data);
                         }
-                        Event::LanguageChanged => {
-                            crate::i18n::apply(core.config.get().language);
-                            let mut data = tray_data(host);
-                            data.uFlags = NIF_TIP;
-                            copy_text(&mut data.szTip, tr("SyncWave 同频", "SyncWave"));
-                            Shell_NotifyIconW(NIM_MODIFY, &data);
-                            for page in [Page::History, Page::Settings] {
-                                if panels[page as usize].take().is_some() {
-                                    post(Event::Open(page));
-                                }
-                            }
-                        }
-                        Event::CheckUpdate => crate::update::check(&core),
-                        Event::UpdatePrompt(p) => {
-                            let flags = if p.accept.is_some() {
-                                MB_YESNO | MB_DEFBUTTON2
-                            } else {
-                                MB_OK
-                            };
-                            let response = MessageBoxW(
-                                host,
-                                wide(&p.message).as_ptr(),
-                                wide(&p.title).as_ptr(),
-                                flags | MB_ICONINFORMATION | MB_SETFOREGROUND,
-                            );
-                            let _ = p.reply.send(response == IDYES);
-                        }
+                        Event::Upgrade => crate::update::upgrade(&core),
                         Event::Quit => break 'pump,
                     }
                 }
                 continue;
             }
-            if let Some(slot) = panels.iter_mut().find(|s| {
-                s.as_ref()
-                    .is_some_and(|p| p.hwnd == msg.hwnd || IsChild(p.hwnd, msg.hwnd) != 0)
-            }) {
-                let p = slot.as_mut().unwrap();
-                if p.message(&core, &msg) {
+            if let Some(popup) = &mut menu {
+                if msg.hwnd == popup.hwnd && msg.message == THEME {
+                    for panel in &mut popup.panels {
+                        panel.message(&core, &msg);
+                    }
                     continue;
                 }
-                if msg.message == CLOSE || (msg.message == WM_KEYDOWN && msg.wParam == 27) {
-                    slot.take();
-                    continue;
+                if let Some(p) = popup
+                    .panels
+                    .iter_mut()
+                    .find(|p| p.hwnd == msg.hwnd || IsChild(p.hwnd, msg.hwnd) != 0)
+                {
+                    if p.message(&core, &msg) {
+                        continue;
+                    }
                 }
-                if IsDialogMessageW(p.hwnd, &msg) != 0 {
-                    continue;
+                if msg.hwnd == popup.hwnd || IsChild(popup.hwnd, msg.hwnd) != 0 {
+                    if msg.message == CLOSE || (msg.message == WM_KEYDOWN && msg.wParam == 27) {
+                        menu.take();
+                        continue;
+                    }
+                    if IsDialogMessageW(popup.hwnd, &msg) != 0 {
+                        continue;
+                    }
                 }
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        drop(panels);
+        drop(menu);
         Shell_NotifyIconW(NIM_DELETE, &tray_data(host));
         DestroyWindow(host);
     }

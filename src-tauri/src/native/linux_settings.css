@@ -1,16 +1,44 @@
-.ds-settings .ds-badge {
-  border-radius: 20px;
-  padding: 5px 12px;
-  font-weight: 600;
-  font-size: 0.9em;
-  color: @ds_muted;
-  background-color: alpha(@ds_ink, 0.07);
-}
-.ds-settings .ds-on { color: @ds_accent; background-color: @ds_soft; }
-.ds-settings .ds-option { color: @ds_accent; }
-.ds-settings .ds-option:disabled { color: @ds_muted; }
-.ds-settings button.flat { min-height: 24px; padding: 2px 6px; }
-.ds-settings button.ds-edit { padding: 1px 4px; }
-.ds-settings button.ds-icon-button { min-width: 22px; }
-.ds-settings button.ds-search image { margin-right: 4px; }
+.ds-settings .ds-group { border-top: 1px solid @ds_line; padding-top: 4px; }
+.ds-settings button.flat { min-height: 22px; padding: 1px 4px; }
+.ds-settings button.ds-icon-button { min-width: 20px; min-height: 24px; }
+.ds-settings .ds-divider { background: @ds_line; }
+.ds-settings button.ds-online { color: #00977d; }
+.ds-dark .ds-settings button.ds-online { color: #33dbb1; }
+.ds-settings button.ds-offline { color: #93989d; }
+.ds-dark .ds-settings button.ds-offline { color: #777d83; }
+.ds-settings button.ds-unpair { color: @ds_muted; }
 .ds-settings button.ds-unpair:hover { background-color: alpha(#e5484d, 0.12); color: @ds_danger; }
+.ds-settings button.ds-option {
+  min-height: 26px;
+  padding: 0 4px;
+  background: transparent;
+}
+.ds-settings button.ds-option:hover { color: @ds_accent; }
+.ds-settings switch {
+  min-width: 24px;
+  min-height: 12px;
+  padding: 1px;
+  margin-right: 4px;
+  border: none;
+  border-radius: 10px;
+  background: alpha(@ds_ink, 0.30);
+  box-shadow: none;
+  color: transparent;
+  -gtk-icon-shadow: none;
+}
+.ds-settings switch:focus { box-shadow: 0 0 0 1px @ds_accent; }
+.ds-settings switch:checked { background: #00846c; }
+.ds-dark .ds-settings switch:checked { background: #159c85; }
+.ds-settings switch:disabled { opacity: 0.5; }
+.ds-settings switch slider {
+  min-width: 12px;
+  min-height: 12px;
+  margin: 1px;
+  border: none;
+  border-radius: 50%;
+  background: white;
+  box-shadow: none;
+}
+.ds-settings .ds-footer button.flat { color: @ds_muted; }
+.ds-settings .ds-footer button.flat:hover { color: @ds_ink; }
+.ds-settings button.ds-version:disabled { opacity: 1; }

@@ -1,6 +1,6 @@
-//! Linux StatusNotifierItem + 静态 DBusMenu。只使用 GLib 事件循环，
+//! Linux StatusNotifierItem + 仅含退出操作的 DBusMenu。只使用 GLib 事件循环，
 //! 不需要 AppIndicator 运行库、额外的轮询线程或已经初始化的 GTK 显示连接。
-use super::{post, Event, Page};
+use super::{post, Event};
 use crate::i18n::tr;
 use gtk::{
     gio,
@@ -10,7 +10,7 @@ use gtk::{
         Variant,
     },
 };
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap};
 
 const ITEM: &str = "org.kde.StatusNotifierItem";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -18,21 +18,7 @@ const MENU: &str = "com.canonical.dbusmenu";
 const PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/Menu";
 const XML: &str = include_str!("status_notifier.xml");
-use crate::native::tray_labels;
-use std::sync::atomic::{AtomicU32, Ordering};
-static REVISION: AtomicU32 = AtomicU32::new(1);
 
-pub(super) fn language_changed(bus: &gio::DBusConnection) {
-    let revision = REVISION.fetch_add(1, Ordering::Relaxed) + 1;
-    let _ = bus.emit_signal(
-        None,
-        MENU_PATH,
-        MENU,
-        "LayoutUpdated",
-        Some(&(revision, 0i32).to_variant()),
-    );
-    let _ = bus.emit_signal(None, PATH, ITEM, "NewTitle", None);
-}
 type Properties = BTreeMap<String, Variant>;
 
 pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
@@ -52,12 +38,13 @@ pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
     )]
     .to_variant();
     bus.register_object(PATH, &xml.lookup_interface(ITEM).unwrap())
-        .method_call(|_, _, _, _, method, _, reply| {
-            if method == "Activate" {
-                post(Event::Open(Page::History));
-            }
-            if method == "SecondaryActivate" {
-                post(Event::Open(Page::Settings));
+        .method_call(|_, _, _, _, method, args, reply| {
+            if let Some((x, y)) = args.get::<(i32, i32)>() {
+                match method {
+                    "Activate" | "SecondaryActivate" => post(Event::Tray(x, y)),
+                    "ContextMenu" => post(Event::ContextMenu),
+                    _ => {}
+                }
             }
             reply.return_value(None);
         })
@@ -66,16 +53,20 @@ pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
             "Id" => "syncwave".to_variant(),
             "Title" => tr("SyncWave 同频", "SyncWave").to_variant(),
             "Status" => "Active".to_variant(),
-            "WindowId" => 0u32.to_variant(),
+            "WindowId" => 0i32.to_variant(),
             "IconPixmap" => icon.clone(),
-            "ItemIsMenu" => true.to_variant(),
+            "ItemIsMenu" => false.to_variant(),
             "Menu" => ObjectPath::try_from(MENU_PATH).unwrap().to_variant(),
             _ => "".to_variant(),
         })
         .build()?;
     bus.register_object(MENU_PATH, &xml.lookup_interface(MENU).unwrap())
-        .method_call(|_, _, _, _, method, args, reply| {
-            if let Some(value) = menu_call(method, &args) {
+        .method_call(move |_, sender, _, _, method, args, reply| {
+            let trusted = HOSTS.with(|hosts| {
+                sender.is_some_and(|s| hosts.borrow().values().any(|owner| owner == s))
+            });
+            let result = menu_call(method, &args, trusted);
+            if let Some(value) = result {
                 reply.return_value(Some(&value));
             } else {
                 reply.return_dbus_error(
@@ -92,21 +83,33 @@ pub(super) fn install() -> Result<gio::DBusConnection, glib::Error> {
         })
         .build()?;
     // Shell 重启、登录时托盘扩展延迟加载均由 NameOwnerChanged 重新注册。
-    gio::bus_watch_name_on_connection(
-        &bus,
-        WATCHER,
-        gio::BusNameWatcherFlags::NONE,
-        |bus, _, _| {
-            call(
-                &bus,
-                WATCHER,
-                "/StatusNotifierWatcher",
-                "RegisterStatusNotifierItem",
-                (PATH,).to_variant(),
-            )
-        },
-        |_, _| log::debug!("等待桌面 StatusNotifierWatcher"),
-    );
+    for service in [WATCHER, "org.gnome.Shell", "org.kde.plasmashell"] {
+        gio::bus_watch_name_on_connection(
+            &bus,
+            service,
+            gio::BusNameWatcherFlags::NONE,
+            |bus, service, owner| {
+                HOSTS.with(|t| {
+                    t.borrow_mut().insert(service.into(), owner.into());
+                });
+                if service != WATCHER {
+                    return;
+                }
+                call(
+                    &bus,
+                    WATCHER,
+                    "/StatusNotifierWatcher",
+                    "RegisterStatusNotifierItem",
+                    (PATH,).to_variant(),
+                )
+            },
+            |_, service| {
+                HOSTS.with(|t| {
+                    t.borrow_mut().remove(service);
+                })
+            },
+        );
+    }
     Ok(bus)
 }
 
@@ -150,52 +153,53 @@ pub(super) fn notify(bus: &gio::DBusConnection, title: &str, body: &str) {
     );
 }
 
+thread_local! {
+    static HOSTS: RefCell<BTreeMap<String,String>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+const QUIT: i32 = 1;
+
 fn properties(id: i32) -> Option<Properties> {
-    if id == 0 {
-        return Some(Properties::from([(
+    match id {
+        0 => Some(Properties::from([(
             "children-display".into(),
             "submenu".to_variant(),
-        )]));
+        )])),
+        QUIT => Some(Properties::from([
+            ("label".into(), tr("退出", "Quit").to_variant()),
+            ("enabled".into(), true.to_variant()),
+            ("visible".into(), true.to_variant()),
+        ])),
+        _ => None,
     }
-    let label = *tray_labels().get(usize::try_from(id).ok()?.checked_sub(1)?)?;
-    Some(Properties::from([
-        ("label".into(), label.to_variant()),
-        ("enabled".into(), true.to_variant()),
-        ("visible".into(), true.to_variant()),
-    ]))
 }
 
-fn event(id: i32, kind: &str) -> bool {
-    let Some(e) = crate::native::tray_event(id) else {
-        return false;
-    };
-    if kind == "clicked" {
-        post(e);
+fn event(id: i32, kind: &str, trusted: bool) -> bool {
+    if id == QUIT && kind == "clicked" {
+        if !trusted {
+            return false;
+        }
+        post(Event::Quit);
     }
-    true
+    matches!(id, 0 | QUIT)
 }
 
-fn menu_call(method: &str, args: &Variant) -> Option<Variant> {
+// Never export clipboard summaries, settings or device names to the shell.
+fn menu_call(method: &str, args: &Variant, trusted: bool) -> Option<Variant> {
     let id = || args.child_value(0).get::<i32>();
     Some(match method {
         "GetLayout" => {
             let root = id()?;
-            let mut items = Vec::new();
+            let mut children = Vec::new();
             if root == 0 && args.child_value(1).get::<i32>()? != 0 {
-                for i in 1..=tray_labels().len() as i32 {
-                    items.push((i, properties(i)?, Vec::<Variant>::new()).to_variant());
-                }
+                children.push((QUIT, properties(QUIT)?, Vec::<Variant>::new()).to_variant());
             }
-            (
-                REVISION.load(Ordering::Relaxed),
-                (root, properties(root)?, items),
-            )
-                .to_variant()
+            (1u32, (root, properties(root)?, children)).to_variant()
         }
         "GetGroupProperties" => {
             let mut ids = args.child_value(0).get::<Vec<i32>>()?;
             if ids.is_empty() {
-                ids.extend(0..=tray_labels().len() as i32);
+                ids.extend([0, QUIT]);
             }
             (ids.into_iter()
                 .filter_map(|i| Some((i, properties(i)?)))
@@ -206,7 +210,7 @@ fn menu_call(method: &str, args: &Variant) -> Option<Variant> {
         "AboutToShow" => (false,).to_variant(),
         "AboutToShowGroup" => (Vec::<i32>::new(), Vec::<i32>::new()).to_variant(),
         "Event" => {
-            event(id()?, args.child_value(1).str()?);
+            event(id()?, args.child_value(1).str()?, trusted);
             ().to_variant()
         }
         "EventGroup" => {
@@ -215,7 +219,7 @@ fn menu_call(method: &str, args: &Variant) -> Option<Variant> {
                 .get::<Vec<(i32, String, Variant, u32)>>()?;
             let errors = events
                 .into_iter()
-                .filter_map(|(i, kind, _, _)| (!event(i, &kind)).then_some(i))
+                .filter_map(|(i, kind, _, _)| (!event(i, &kind, trusted)).then_some(i))
                 .collect::<Vec<_>>();
             (errors,).to_variant()
         }
@@ -227,13 +231,18 @@ fn menu_call(method: &str, args: &Variant) -> Option<Variant> {
 mod tests {
     use super::*;
     #[test]
-    fn static_menu_matches_dbusmenu_signature() {
+    fn tray_context_menu_only_advertises_quit() {
         let args = (0i32, -1i32, Vec::<String>::new()).to_variant();
-        let reply = menu_call("GetLayout", &args).unwrap();
+        let reply = menu_call("GetLayout", &args, true).unwrap();
         assert_eq!(reply.type_().as_str(), "(u(ia{sv}av))");
-        assert_eq!(reply.child_value(1).child_value(2).n_children(), 3);
-        assert!(matches!(crate::native::tray_event(3), Some(Event::Quit)));
-        assert!(crate::native::tray_event(4).is_none());
-        assert!(properties(i32::MIN).is_none());
+        let children = reply.child_value(1).child_value(2);
+        assert_eq!(children.n_children(), 1);
+        assert_eq!(
+            properties(QUIT).unwrap()["label"].str(),
+            Some(tr("退出", "Quit"))
+        );
+        assert!(properties(2).is_none());
+        assert!(!event(QUIT, "clicked", false));
+        assert!(!event(2, "clicked", true));
     }
 }

@@ -1,9 +1,10 @@
-//! Native input and focus handling for the two Windows panels. The layout is in
+//! Native input and focus handling for the two tray menu sections. The layout is in
 //! logical pixels, shared by painting and hit targets. Never index a changing row
 //! by its visible position when handling a click.
 use super::draw::{button_proc, Area, Canvas, Icon, Theme};
 use super::*;
 use crate::commands::{Filter, RowKind};
+use crate::native::{settings_icon, PANEL_W};
 use std::{collections::HashMap, path::PathBuf};
 use windows_sys::Win32::UI::{
     Controls::{SetScrollInfo, EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETSEL},
@@ -14,31 +15,26 @@ const EDIT: usize = 10;
 const SCROLLBAR_ID: usize = 11;
 const FIRST_BUTTON: usize = 20;
 const TOAST: usize = 1;
-// Both pages share one window size, margin and card style.
-const PANEL_W: i32 = 536;
-const PANEL_H: i32 = 652;
+// The parent popup owns and destroys both child windows before dropping their canvases.
 const HISTORY_W: i32 = PANEL_W;
-const SETTINGS_W: i32 = PANEL_W;
-const ROW_H: i32 = 70;
-const HISTORY_TOP: i32 = 114;
-const HISTORY_BASE: i32 = 128; // plus the visible history rows
-const DEVICE_TOP: i32 = 120;
-const SETTINGS_H: i32 = 512; // plus the visible device rows
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Field {
-    Name,
-    Limit,
-}
+const SETTINGS_W: i32 = crate::native::SETTINGS_WIDTH;
+const ROW_H: i32 = 36;
+const DEVICE_SLOTS: usize = ((SETTINGS_W - 104) / 32) as usize;
+const HISTORY_TOP: i32 = 48;
+const HISTORY_BASE: i32 = HISTORY_TOP + 24; // plus the visible history rows
+const DEVICE_TOP: i32 = 0;
+const DEVICE_SPACE: i32 = 46;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Intent {
     Run(Action),
     Toggle(Setting),
-    Edit(Field),
+    Rename,
     Save,
     Cancel,
-    Update,
+    Upgrade,
+    Quit,
+    ChooseFilter,
     Filter(Filter),
     More(String),
     Clear,
@@ -54,17 +50,51 @@ struct Target {
 struct Button {
     hwnd: HWND,
     target: Target,
+    tooltip: Option<(HWND, Vec<u16>)>,
+}
+
+// A popup can be owned by the top-level panel. Release it when its button is removed.
+unsafe fn tooltip(button: HWND, title: &str) -> Option<(HWND, Vec<u16>)> {
+    use windows_sys::Win32::UI::Controls::{
+        TOOLTIPS_CLASSW, TTF_IDISHWND, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_SETMAXTIPWIDTH,
+        TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
+    };
+    let tip = CreateWindowExW(
+        WS_EX_TOPMOST,
+        TOOLTIPS_CLASSW,
+        null(),
+        WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+        0,
+        0,
+        0,
+        0,
+        button,
+        null_mut(),
+        GetModuleHandleW(null()),
+        null(),
+    );
+    if tip.is_null() {
+        return None;
+    }
+    let mut text = wide(title);
+    let mut tool: TTTOOLINFOW = zeroed();
+    tool.cbSize = size_of::<TTTOOLINFOW>() as u32;
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    tool.hwnd = button;
+    tool.uId = button as usize;
+    tool.lpszText = text.as_mut_ptr();
+    SendMessageW(tip, TTM_SETMAXTIPWIDTH, 0, px(340) as _);
+    SendMessageW(tip, TTM_ADDTOOLW, 0, &tool as *const _ as _);
+    Some((tip, text))
 }
 
 pub(super) struct Panel {
     pub hwnd: HWND,
     page: Page,
     canvas: Canvas,
-    logo: Option<image::RgbaImage>,
     thumbs: HashMap<PathBuf, image::RgbaImage>,
     edit: HWND,
-    editing: Option<Field>,
-    previous_value: String,
+    original_name: Option<String>,
     scrollbar: HWND,
     buttons: Vec<Button>,
     rows: Vec<Row>,
@@ -79,54 +109,32 @@ pub(super) struct Panel {
     _discovery: Option<Discovery>,
 }
 
-fn logo_size(settings: bool) -> i32 {
-    if settings {
-        48
-    } else {
-        40
-    }
-}
-
 fn thumbnail(image: image::DynamicImage, edge: i32) -> image::RgbaImage {
     let size = px(edge) as u32;
     image.thumbnail(size, size).to_rgba8()
 }
 
-fn field_value(cfg: &crate::config::Settings, field: Field) -> String {
-    match field {
-        Field::Name => cfg.device_name.clone(),
-        Field::Limit => cfg.receive_limit_gb.to_string(),
-    }
-}
-
-fn work_area() -> RECT {
-    unsafe {
-        let mut area = RECT {
-            left: 0,
-            top: 0,
-            right: GetSystemMetrics(SM_CXSCREEN),
-            bottom: GetSystemMetrics(SM_CYSCREEN),
-        };
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut area as *mut RECT).cast(), 0);
-        area
-    }
-}
-
 impl Panel {
-    pub(super) unsafe fn new(core: &Arc<Core>, page: Page) -> io::Result<Self> {
+    pub(super) unsafe fn new(
+        core: &Arc<Core>,
+        page: Page,
+        parent: HWND,
+        top: i32,
+        height: i32,
+    ) -> io::Result<Self> {
         let settings = page == Page::Settings;
         let width = if settings { SETTINGS_W } else { HISTORY_W };
-        let max_height = PANEL_H;
+        let max_height = page.height();
         let hwnd = CreateWindowExW(
-            0,
+            WS_EX_CONTROLPARENT,
             CLASS,
-            wide(page.title()).as_ptr(),
-            WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
+            null(),
+            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
             0,
-            0,
+            px(top),
             px(width),
-            px(max_height),
-            null_mut(),
+            px(height),
+            parent,
             null_mut(),
             GetModuleHandleW(null()),
             null(),
@@ -176,11 +184,7 @@ impl Panel {
             canvas,
             edit,
             scrollbar,
-            editing: None,
-            previous_value: String::new(),
-            logo: image::load_from_memory(include_bytes!("../../icons/128x128.png"))
-                .ok()
-                .map(|i| thumbnail(i, logo_size(settings))),
+            original_name: None,
             thumbs: HashMap::new(),
             buttons: vec![],
             rows: vec![],
@@ -190,7 +194,7 @@ impl Panel {
             visible: 0,
             total: 0,
             height: 0,
-            viewport: 0,
+            viewport: height,
             status: String::new(),
             _discovery: settings.then(|| Discovery::start(core)),
         })
@@ -205,10 +209,12 @@ impl Panel {
         } else if self.height != 0 && self.page == Page::History {
             return;
         }
-        if let Some(field) = self.editing {
-            if field_value(&core.config.get(), field) != self.previous_value {
-                self.editing = None;
-            }
+        if self
+            .original_name
+            .as_ref()
+            .is_some_and(|old| *old != core.config.get().device_name)
+        {
+            self.original_name = None;
         }
         self.render(core);
     }
@@ -229,29 +235,23 @@ impl Panel {
     }
 
     unsafe fn resize(&mut self, count: usize) {
-        let work = work_area();
-        let height = ((work.bottom - work.top) * 96 / px(96) - 48).max(1);
-        let (width, base, capacity) = if self.page == Page::Settings {
-            (SETTINGS_W, SETTINGS_H, count.clamp(1, 2))
+        let viewport = self.viewport;
+        let height = if self.page == Page::Settings {
+            self.visible = if self.rows.iter().any(|row| row.kind == RowKind::Pairing) {
+                1
+            } else {
+                DEVICE_SLOTS
+            };
+            self.page.height()
         } else {
-            (HISTORY_W, HISTORY_BASE, 7)
+            self.visible = ((viewport - HISTORY_BASE) / ROW_H).max(1) as usize;
+            viewport.max(HISTORY_BASE + self.visible as i32 * ROW_H)
         };
-        self.visible = capacity.min(((height - base) / ROW_H).max(1) as usize);
         self.total = count;
         self.top = self.top.min(count.saturating_sub(self.visible));
-        // The window keeps one fixed size on both pages. A short work area (e.g.
-        // 1080p at 200%) scrolls the full surface instead of shrinking text.
-        let viewport = height.min(PANEL_H);
-        let height = (base + self.visible as i32 * ROW_H).max(viewport);
         if self.height == height && self.viewport == viewport {
             return;
         }
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: px(width),
-            bottom: px(viewport),
-        };
         let info = SCROLLINFO {
             cbSize: size_of::<SCROLLINFO>() as _,
             fMask: SIF_RANGE | SIF_PAGE,
@@ -262,32 +262,6 @@ impl Panel {
             nTrackPos: 0,
         };
         SetScrollInfo(self.hwnd, SB_VERT, &info, 1);
-        AdjustWindowRect(&mut rect, GetWindowLongW(self.hwnd, GWL_STYLE) as _, 0);
-        let bar = if viewport < height {
-            GetSystemMetrics(SM_CXVSCROLL)
-        } else {
-            0
-        };
-        let (w, h) = (rect.right - rect.left + bar, rect.bottom - rect.top);
-        let mut old: RECT = zeroed();
-        GetWindowRect(self.hwnd, &mut old);
-        let (x, y) = if self.height == 0 {
-            (
-                (work.left + work.right - w) / 2,
-                (work.top + work.bottom - h) / 2,
-            )
-        } else {
-            (old.left, old.top.min(work.bottom - h).max(work.top))
-        };
-        SetWindowPos(
-            self.hwnd,
-            null_mut(),
-            x,
-            y,
-            w,
-            h,
-            SWP_NOACTIVATE | SWP_NOZORDER,
-        );
         self.height = height;
         self.viewport = viewport;
     }
@@ -308,14 +282,10 @@ impl Panel {
             field: None,
         };
         view.c.rect(Area(0, 0, width, self.height), view.c.t.bg);
-        if let Some(logo) = &self.logo {
-            let size = logo_size(settings);
-            view.c.image(Area(22, 22, size, size), logo, view.c.t.bg);
-        }
         if settings {
             view.settings(
                 &core.config.get(),
-                self.editing,
+                self.original_name.is_some(),
                 &self.rows[self.top..(self.top + self.visible).min(count)],
                 &self.status,
                 self.height,
@@ -343,7 +313,12 @@ impl Panel {
             ShowWindow(self.edit, SW_HIDE);
         }
         if count > self.visible {
-            Area(width - 15, y, 13, self.visible as i32 * ROW_H - 4).place(self.scrollbar);
+            let track = if settings {
+                DEVICE_SPACE
+            } else {
+                self.visible as i32 * ROW_H
+            };
+            Area(width - 15, y, 13, track - 4).place(self.scrollbar);
             let info = SCROLLINFO {
                 cbSize: size_of::<SCROLLINFO>() as _,
                 fMask: SIF_POS | SIF_PAGE | SIF_RANGE,
@@ -372,12 +347,20 @@ impl Panel {
     unsafe fn reconcile(&mut self, targets: Vec<Target>) {
         let mut old = std::mem::take(&mut self.buttons);
         for target in targets {
-            let h = if let Some(i) = old.iter().position(|b| b.target.action == target.action) {
+            let icon = self.page == Page::Settings
+                && match &target.action {
+                    Intent::More(_) | Intent::Rename => true,
+                    Intent::Run(a) => settings_icon(a).is_some(),
+                    _ => false,
+                };
+            let (h, tip) = if let Some(i) = old.iter().position(|b| {
+                b.target.action == target.action && (!icon || b.target.title == target.title)
+            }) {
                 let b = old.swap_remove(i);
                 if b.target.title != target.title {
                     SetWindowTextW(b.hwnd, wide(&target.title).as_ptr());
                 }
-                b.hwnd
+                (b.hwnd, b.tooltip)
             } else {
                 let h = CreateWindowExW(
                     0,
@@ -397,14 +380,33 @@ impl Panel {
                     continue;
                 }
                 SetWindowSubclass(h, Some(button_proc), 1, 0);
-                h
+                (
+                    h,
+                    if icon {
+                        tooltip(h, &target.title)
+                    } else if let Intent::Run(Action::Respond(id, _)) = &target.action {
+                        self.rows
+                            .iter()
+                            .find(|row| &row.id == id)
+                            .and_then(|row| tooltip(h, &row.detail))
+                    } else {
+                        None
+                    },
+                )
             };
             target.area.place(h);
             EnableWindow(h, i32::from(target.enabled));
             ShowWindow(h, SW_SHOWNA);
-            self.buttons.push(Button { hwnd: h, target });
+            self.buttons.push(Button {
+                hwnd: h,
+                target,
+                tooltip: tip,
+            });
         }
         for b in old {
+            if let Some((tip, _)) = &b.tooltip {
+                DestroyWindow(*tip);
+            }
             DestroyWindow(b.hwnd);
         }
     }
@@ -418,38 +420,77 @@ impl Panel {
     unsafe fn invoke(&mut self, core: &Arc<Core>, intent: Intent) {
         let run = |a| commands::perform(core, self.page, a);
         match intent {
-            Intent::Run(a) => run(a),
-            Intent::Update => post(Event::CheckUpdate),
+            Intent::Run(a) => {
+                if let Action::Paste(id) = &a {
+                    if self
+                        .rows
+                        .iter()
+                        .any(|row| &row.id == id && !row.kind.pending())
+                    {
+                        post(Event::Dismiss);
+                    }
+                }
+                run(a)
+            }
+            Intent::Quit => post(Event::Quit),
+            Intent::Upgrade => post(Event::Upgrade),
             Intent::Toggle(key) => run(Action::Toggle(key, !key.get(&core.config.get()))),
-            Intent::Edit(field) => {
-                self.editing = Some(field);
-                self.previous_value = field_value(&core.config.get(), field);
-                SendMessageW(
-                    self.edit,
-                    EM_SETLIMITTEXT,
-                    if field == Field::Name { 64 } else { 10 },
-                    0,
-                );
-                SetWindowTextW(self.edit, wide(&self.previous_value).as_ptr());
+            Intent::Rename => {
+                let name = core.config.get().device_name;
+                SendMessageW(self.edit, EM_SETLIMITTEXT, 64, 0);
+                SetWindowTextW(self.edit, wide(&name).as_ptr());
+                self.original_name = Some(name);
                 self.render(core);
                 SetFocus(self.edit);
                 SendMessageW(self.edit, EM_SETSEL, 0, -1);
             }
             Intent::Save => {
                 let input = self.input();
-                if input.trim() == self.previous_value {
-                    self.editing = None;
+                let Some(old) = &self.original_name else {
+                    return;
+                };
+                if input.trim() == old {
+                    self.original_name = None;
                     self.render(core);
-                } else if let Some(f) = self.editing {
-                    run(match f {
-                        Field::Name => Action::Rename(input),
-                        Field::Limit => Action::ReceiveLimit(input),
-                    });
+                } else {
+                    run(Action::Rename(input));
                 }
             }
             Intent::Cancel => {
-                self.editing = None;
+                self.original_name = None;
                 self.render(core);
+            }
+            Intent::ChooseFilter => {
+                let menu = CreatePopupMenu();
+                let tabs = Filter::tabs();
+                for (i, (kind, title)) in tabs.iter().enumerate() {
+                    let flags = if *kind == self.filter {
+                        MF_CHECKED
+                    } else {
+                        MF_STRING
+                    };
+                    AppendMenuW(menu, flags, i + 1, wide(title).as_ptr());
+                }
+                let mut point = POINT {
+                    x: px(HISTORY_W - 16),
+                    y: px(40) - GetScrollPos(self.hwnd, SB_VERT),
+                };
+                ClientToScreen(self.hwnd, &mut point);
+                let choice = TrackPopupMenu(
+                    menu,
+                    TPM_RETURNCMD | TPM_RIGHTALIGN,
+                    point.x,
+                    point.y,
+                    0,
+                    self.hwnd,
+                    null(),
+                );
+                DestroyMenu(menu);
+                if choice > 0 {
+                    if let Some((filter, _)) = tabs.get(choice as usize - 1) {
+                        self.invoke(core, Intent::Filter(*filter));
+                    }
+                }
             }
             Intent::Filter(filter) => {
                 self.filter = filter;
@@ -465,6 +506,11 @@ impl Panel {
                     return;
                 };
                 let menu = CreatePopupMenu();
+                if self.page == Page::History {
+                    let detail = row.detail.replace('&', "&&");
+                    AppendMenuW(menu, MF_GRAYED, 0, wide(&detail).as_ptr());
+                    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                }
                 for (index, (title, action)) in row.buttons.iter().enumerate() {
                     if !matches!(action, Action::Paste(_)) {
                         AppendMenuW(menu, MF_STRING, index + 1, wide(title).as_ptr());
@@ -497,6 +543,11 @@ impl Panel {
             self.top = top;
             self.render(core);
         }
+    }
+
+    pub(super) unsafe fn focus_search(&self) {
+        SetFocus(self.edit);
+        SendMessageW(self.edit, EM_SETSEL, 0, -1);
     }
 
     pub(super) unsafe fn message(&mut self, core: &Arc<Core>, msg: &MSG) -> bool {
@@ -567,7 +618,9 @@ impl Panel {
                     self.scroll(core, dest as usize);
                 }
             }
-            WM_KEYDOWN if key == 27 && self.editing.is_some() => self.invoke(core, Intent::Cancel),
+            WM_KEYDOWN if key == 27 && self.original_name.is_some() => {
+                self.invoke(core, Intent::Cancel)
+            }
             WM_KEYDOWN if key == 27 && history && !self.input().is_empty() => {
                 self.invoke(core, Intent::Clear)
             }
@@ -582,6 +635,7 @@ impl Panel {
                 if history {
                     if let Some(row) = self.matches().next().filter(|r| !r.kind.pending()) {
                         commands::perform(core, self.page, Action::Paste(row.id.clone()));
+                        post(Event::Dismiss);
                     }
                 } else {
                     self.invoke(core, Intent::Save);
@@ -593,14 +647,6 @@ impl Panel {
             _ => return false,
         }
         true
-    }
-}
-
-impl Drop for Panel {
-    fn drop(&mut self) {
-        unsafe {
-            DestroyWindow(self.hwnd);
-        }
     }
 }
 

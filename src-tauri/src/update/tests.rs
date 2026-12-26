@@ -15,13 +15,50 @@ fn source(signer: &SigningKey) -> Source<'static> {
 }
 
 fn signed(key: &SigningKey, version: &str) -> Vec<u8> {
+    signed_assets(key, version, json!({}))
+}
+
+fn signed_assets(key: &SigningKey, version: &str, files: serde_json::Value) -> Vec<u8> {
     let content =
-        json!({"schema":1, "repository":"example/project", "version":version, "files":{}})
+        json!({"schema":1, "repository":"example/project", "version":version, "files":files})
             .to_string();
     let signature = key.sign(content.as_bytes());
     json!({"signed":content, "signature":STANDARD.encode(signature.to_bytes())})
         .to_string()
         .into_bytes()
+}
+
+#[test]
+fn green_dot_requires_signed_newer_release_with_a_valid_matching_asset() {
+    let key = signer();
+    let src = source(&key);
+    let package = || Package::Deb("amd64");
+    let name = package().filename("1.3.0");
+    let offer = |files| {
+        let data = signed_assets(&key, "1.3.0", files);
+        let manifest = src.verify(&data, "1.2.0").unwrap().unwrap();
+        select_release(manifest, package(), PathBuf::from("test-app"))
+    };
+    assert!(offer(json!({})).is_err());
+    assert!(offer(json!({(name.clone()):{"size":0,"sha256":"00".repeat(32)}})).is_err());
+    assert!(offer(json!({(name.clone()):{"size":1,"sha256":"invalid"}})).is_err());
+    let ready = || offer(json!({(name.clone()):{"size":1,"sha256":"00".repeat(32)}})).unwrap();
+    let mut state = Updates::default();
+    assert!(state.take_offer().is_none());
+    state.accept_probe(Some(ready()));
+    assert!(state.offer.is_some());
+    let update = state.take_offer().unwrap();
+    assert_eq!(
+        update.url,
+        format!("https://github.com/example/project/releases/download/v1.3.0/{name}")
+    );
+    state.accept_probe(Some(ready()));
+    assert!(state.take_offer().is_none());
+    state.finish(update, false);
+    let retry = state.take_offer().unwrap();
+    state.finish(retry, true);
+    state.accept_probe(Some(ready()));
+    assert!(state.offer.is_none());
 }
 
 #[test]

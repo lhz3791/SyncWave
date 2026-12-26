@@ -239,7 +239,7 @@ pub async fn handle_incoming_pairing(
         respond: tx,
     });
     core.emit_devices();
-    core.notify(tr("收到配对请求", "Pairing request"), &tr_format!("「{name}」请求配对 · PIN {pin}（在设置中确认）", "{name} wants to pair · PIN {pin}. Confirm in Settings."));
+    core.notify(tr("收到配对请求", "Pairing request"), &tr_format!("「{name}」请求配对 · PIN {pin}（在托盘菜单中确认）", "{name} wants to pair · PIN {pin}. Confirm in the tray menu."));
     if e2e_autopair() {
         log::info!("E2E 自动配对：自动接受来自 {name} 的请求");
         let _ = core.pairing.respond_incoming(&request_id, true);
@@ -396,7 +396,7 @@ pub async fn start_pairing_outgoing(core: Arc<Core>, device_id: &str) -> AppResu
     core.emit_devices();
     core.notify(
         tr("配对请求已发出", "Pairing request sent"),
-        &tr_format!("与「{peer_name}」配对 · PIN {pin}（请核对双方 PIN，打开托盘菜单确认）", "Pair with {peer_name} · PIN {pin}. Compare both PINs and confirm in Settings."),
+        &tr_format!("与「{peer_name}」配对 · PIN {pin}（请核对双方 PIN，打开托盘菜单确认）", "Pair with {peer_name} · PIN {pin}. Compare both PINs and confirm in the tray menu."),
     );
     if e2e_autopair() {
         log::info!("E2E 自动配对：自动确认发往 {peer_name} 的请求");

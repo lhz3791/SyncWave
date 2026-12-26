@@ -1,51 +1,27 @@
-/* 文字取系统前景色，强调色随前景明暗变化。 */
-@define-color ds_ink mix(@theme_fg_color, #102839, 0.045);
-@define-color ds_muted alpha(@ds_ink, 0.74);
-@define-color ds_accent mix(@theme_fg_color, #009d80, 0.55);
-@define-color ds_soft alpha(#00b993, 0.13);
-@define-color ds_line alpha(@ds_ink, 0.10);
+/* Single surface. Use the theme foreground for contrast in either appearance. */
+@define-color ds_ink @theme_fg_color;
+@define-color ds_muted alpha(@ds_ink, 0.72);
+@define-color ds_accent mix(@theme_fg_color, #009879, 0.60);
+@define-color ds_soft alpha(#00ad88, 0.12);
+@define-color ds_line alpha(@ds_ink, 0.12);
 @define-color ds_danger mix(@theme_fg_color, #eb4355, 0.66);
 
-.ds-window {
-  background-color: #f3f6f8;
-  color: @ds_ink;
-}
-.ds-window.ds-dark { background-color: #131c24; }
+.ds-window { border: 1px solid @ds_line; background: #ffffff; color: @ds_ink; }
+.ds-window.ds-dark { background: #1b1d1f; }
 .ds-window image { -gtk-icon-shadow: none; }
 .ds-window viewport { background: transparent; }
 
-.ds-window .ds-card, .ds-window .clip-row, .ds-window entry {
-  background: #ffffff;
-  border: 1px solid @ds_line;
-  border-radius: 13px;
-  box-shadow: 0 1px 2px alpha(#0b2936, 0.04);
-}
-.ds-window.ds-dark .ds-card, .ds-window.ds-dark .clip-row, .ds-window.ds-dark entry {
-  background: #1e2a35;
-}
-.ds-window .ds-row:not(:first-child) { border-top: 1px solid @ds_line; }
-.ds-window .ds-row { padding: 8px 16px; }
-
-.ds-window .ds-heading { font-weight: bold; padding-left: 3px; }
-.ds-window .ds-name { font-size: 1.4em; font-weight: bold; }
-.ds-window .ds-title { font-weight: 600; }
 .ds-window .ds-muted { font-size: 0.90em; color: @ds_muted; }
-.ds-window .ds-value, .ds-window .ds-pin { color: @ds_accent; font-weight: 600; }
-.ds-window .ds-icon {
-  padding: 9px;
-  border-radius: 10px;
-  color: @ds_accent;
-  background-color: @ds_soft;
-}
+.ds-window .ds-pin { color: @ds_accent; font-weight: 600; }
+.ds-window .ds-icon { color: @ds_muted; }
 
 .ds-window button {
-  background-image: none;
-  background-color: alpha(@ds_ink, 0.07);
+  background: alpha(@ds_ink, 0.06);
   border: none;
   box-shadow: none;
   text-shadow: none;
-  border-radius: 8px;
-  padding: 5px 12px;
+  border-radius: 6px;
+  padding: 6px 12px;
   min-height: 0;
   min-width: 0;
   color: @ds_ink;
@@ -53,54 +29,31 @@
   outline-width: 1px;
   outline-offset: -2px;
 }
-.ds-window button:hover { background-color: alpha(@ds_ink, 0.11); }
+.ds-window button:hover { background-color: alpha(@ds_ink, 0.10); }
 .ds-window button:active { background-color: alpha(@ds_ink, 0.15); }
 .ds-window button:disabled { opacity: 0.5; }
 .ds-window button.flat { background-color: transparent; }
-.ds-window button.flat:hover { background-color: alpha(@ds_ink, 0.08); }
+.ds-window button.flat:hover { background-color: alpha(@ds_ink, 0.06); }
 .ds-window button.ds-accent { color: @ds_accent; font-weight: 600; }
 .ds-window button.ds-accent:hover { background-color: @ds_soft; }
 .ds-window button.suggested-action { background-color: #007962; color: white; font-weight: 600; }
 .ds-window button.suggested-action:hover { background-color: #006551; }
 
 .ds-window entry {
-  min-height: 34px;
-  border-radius: 10px;
+  background: alpha(@ds_ink, 0.055);
+  border: 1px solid transparent;
+  box-shadow: none;
+  min-height: 32px;
+  border-radius: 8px;
   color: @ds_ink;
   padding: 0 12px;
 }
-.ds-window entry:focus {
-  border-color: @ds_accent;
-  box-shadow: 0 0 0 3px @ds_soft;
-}
-.ds-window entry image { color: @ds_muted; }
-.ds-window entry placeholder { color: @ds_muted; }
-.ds-window switch {
-  min-height: 20px;
-  min-width: 40px;
-  padding: 2px;
-  border: none;
-  border-radius: 20px;
-  background: alpha(@ds_ink, 0.31);
-  box-shadow: none;
-  color: transparent;
-}
-.ds-window switch:focus { outline-color: @ds_accent; outline-offset: 2px; }
-.ds-window switch:checked { background: #00846c; }
-.ds-window.ds-dark switch:checked { background: #1fb196; }
-.ds-window switch slider {
-  min-height: 20px;
-  min-width: 20px;
-  border: none;
-  border-radius: 50%;
-  background: white;
-  box-shadow: 0 1px 2px alpha(#092637, 0.24);
-}
-.ds-window switch:disabled { opacity: 0.5; }
+.ds-window entry:focus { border-color: @ds_accent; background: transparent; }
+.ds-window entry image, .ds-window entry placeholder { color: @ds_muted; }
 .ds-window .ds-toast {
-  background-color: #102e33;
+  background-color: #24282b;
   color: white;
   padding: 9px 16px;
-  border-radius: 10px;
+  border-radius: 6px;
   border: 1px solid alpha(white, 0.24);
 }

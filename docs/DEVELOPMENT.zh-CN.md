@@ -26,10 +26,10 @@ GitHub Actions 的 `build` 工作流使用三种系统分别测试、构建和�
 
 目录内含 `identity.json`、`peers.json`、`settings.json`、`history/` 和 `syncwave.log`。接收目录默认为用户主目录下的 `SyncWave/received`，可通过 `receive_dir` 修改。历史和接收文件是本地明文，请保护用户数据目录。
 
-- **接收目录**默认上限 **5 GB**（1 GB 按 1024³ 字节计）。在「设置 → 文件接收 → 容量上限」输入正整数并保存，对新下载立即生效。Linux 点击当前容量或铅笔图标进入编辑，按 Enter 或点对勾保存。`receive_limit_gb` 限制整个目录，包含子目录和已有文件，下载前检查并为并行批次预留空间。超过上限不删除已有文件，可移出旧文件或调高上限后重试。已开始的传输不受调整影响。
+- **接收目录**默认上限 **5 GB**（1 GB 按 1024³ 字节计）。退出 SyncWave 后，在数据目录下的 `settings.json` 中修改 `receive_limit_gb`，重新启动后生效。该字段需为正整数，缺失或无效时使用默认值 5。上限适用于整个目录，包含子目录和已有文件，下载前检查并为并行批次预留空间。超过上限不删除已有文件，可移出旧文件或调高上限后重试。
 - **历史缓存**按 50 条、256 MiB 双重上限自动裁剪，统计索引、长文本、原图和缩略图。修改 `history_limit_mb` 后重启生效。单张图片自动接收上限为 100 MiB，且不能超过历史缓存上限。日志 `syncwave.log` 达到 2 MiB 后重新写入。
 - 默认 TCP `41830`，mDNS 使用 UDP `5353`。防火墙应只对所需网络放行。跨网络可启用 Tailscale：通过 `tailscale status --json` 枚举在线节点再做 TCP 身份探测，不依赖组播转发。
-- 优先直连 `peers.json` 的 `last_addrs`，重连失败时指数退避。平时只常驻 mDNS 注册；打开设置立即发现，窗口存活期间每 12 秒请求一轮，关闭后取消。重连失败也会触发发现，退避拉满后每 10 分钟最多一轮。
+- 优先直连 `peers.json` 的 `last_addrs`，重连失败时指数退避。平时只常驻 mDNS 注册；展开完整托盘菜单后立即发现，展开期间每 12 秒请求一轮，收起后取消。重连失败也会触发发现，退避拉满后每 10 分钟最多一轮。
 - 心跳 `heartbeat_secs` 默认 30 秒，范围 5~300 秒，超时为 `2 × 周期 + 15 秒`。剪贴板没有可用原生通知源时才使用 `poll_interval_ms` 兜底。
 - 图片和文件宣告最多缓存 64 条、24 小时；目录变化、源文件移动、过期或历史清理可能使拉取失败。传输使用 512 KiB 分块、SHA-256 校验及 `TransferAck` / `ClipCancel` 回执。
 - 内容指纹抑制写回后的重复广播。较早的图片传输完成时，若已复制其他内容，只保留图片历史，不覆盖当前剪贴板。
@@ -40,7 +40,7 @@ GitHub Actions 的 `build` 工作流使用三种系统分别测试、构建和�
 
 ## 联调与性能
 
-Linux 原生冒烟测试（先构建 Release，需要 Xvfb、xauth、x11-utils、xclip、dbus-daemon、python3-dbus、python3-gi）：
+Linux 原生冒烟测试（先构建 Release，需要 Xvfb、xauth、x11-utils、xclip、xdotool、dbus-daemon、python3-dbus、python3-gi）：
 
 ```sh
 xvfb-run -a dbus-run-session -- /usr/bin/python3 scripts/test-linux-native.py src-tauri/target/release/syncwave

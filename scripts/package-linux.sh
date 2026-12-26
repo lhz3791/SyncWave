@@ -16,7 +16,7 @@ root=$work/stage
 mkdir -p dist "$root/usr/share/applications"
 install -Dm755 src-tauri/target/release/syncwave "$root/usr/bin/syncwave"
 install -Dm644 scripts/logo.svg "$root/usr/share/icons/hicolor/scalable/apps/syncwave.svg"
-printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=SyncWave' 'Name[zh_CN]=SyncWave 同频' \
+printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=SyncWave' \
   'Exec=syncwave --history' 'Icon=syncwave' 'Terminal=false' 'Categories=Utility;' \
   > "$root/usr/share/applications/syncwave.desktop"
 

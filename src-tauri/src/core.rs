@@ -97,7 +97,7 @@ pub fn start(
 
     // 发现：常驻的只有「注册自己」（应答别人查询，几乎零开销）。
     // 主动发现（mDNS 浏览 + Tailscale 探测）只在有需求时跑一轮：
-    //   - 设置窗口打开（native::Discovery 在窗口存活期间按需请求）
+    //   - 托盘菜单展开（native::Discovery 在菜单展开期间按需请求）
     //   - 已配对设备重连失败
     // 这样空闲时后台除了会话心跳没有任何周期任务。
     let (dev_tx, dev_rx) = mpsc::unbounded_channel::<DiscoveredDevice>();
@@ -740,7 +740,7 @@ pub async fn handle_announce_offer(
         core.notify(
             tr("收到文件（待拉取）", "Files available"),
             &tr_format!(
-                "来自「{origin}」：{label} · 共 {}，在历史里点「下载并复制」", "From {origin}: {label} · {}. Choose Get & copy in History.",
+                "来自「{origin}」：{label} · 共 {}，在托盘菜单中点「下载并复制」", "From {origin}: {label} · {}. Choose Get & copy in the tray menu.",
                 human_size(total_size)
             ),
         );
@@ -1340,11 +1340,10 @@ mod tests {
     #[tokio::test]
     async fn pull_writes_files_and_replaces_pending_history() {
         let dir = tempfile::tempdir().unwrap();
-        let core = test_core(dir.path());
         let recv_dir = dir.path().join("recv");
-        core.config
-            .update(|s| s.receive_dir = recv_dir.to_string_lossy().into_owned())
-            .unwrap();
+        let settings = serde_json::json!({"receive_dir": recv_dir, "receive_limit_gb": 1});
+        std::fs::write(dir.path().join("settings.json"), settings.to_string()).unwrap();
+        let core = test_core(dir.path());
         let (conn, mut rx) = fake_conn(&core, "peer-1", 4);
 
         let tid = "cd".repeat(16);
@@ -1366,7 +1365,6 @@ mod tests {
         let history_id = core.history.list()[0].id.clone();
         assert!(core.history.list()[0].is_pending());
         assert!(rx.try_recv().is_err(), "文件仍然按需下载");
-        core.config.update(|s| s.receive_limit_gb = 1).unwrap();
         std::fs::create_dir_all(&recv_dir).unwrap();
         let old = recv_dir.join("existing");
         std::fs::write(&old, b"keep").unwrap();
@@ -1519,6 +1517,9 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(err.contains("清单已变化"), "实际错误: {err}");
+        assert!(
+            err.contains(crate::i18n::tr("清单已变化", "file list has changed")),
+            "实际错误: {err}"
+        );
     }
 }

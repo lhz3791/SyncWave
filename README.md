@@ -19,7 +19,7 @@
 <br />
 
 <p align="center">
-  <img src="design/preview-light.png" width="100%" alt="SyncWave clipboard history and settings on Linux, with sample data" />
+  <img src="design/preview-light.png" width="352" alt="SyncWave tray menu on Linux with sample data" />
 </p>
 
 ## Why SyncWave?
@@ -42,17 +42,25 @@ Choose a package from **[GitHub Releases](https://github.com/lhz3791/SyncWave/re
 | Windows portable · x64 | `SyncWave_portable.exe` | Run directly |
 | macOS · Apple Silicon | `SyncWave_*_arm64.dmg` | Drag SyncWave into Applications |
 
-Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, enable an AppIndicator extension. Wayland clipboard access requires data-control support; otherwise SyncWave tries X11. The interface follows your system language on first launch. Use the **English / 简体中文** button at the bottom of Settings to switch instantly. SyncWave remembers your choice.
+Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, enable an AppIndicator extension. Wayland clipboard access requires data-control support; otherwise SyncWave tries X11. SyncWave reads the system language at each launch. Chinese locales use Simplified Chinese. All other locales default to English.
 
 > Verify your download against `SHA256SUMS`. The update manifest is signed separately. The RPM has no native GPG signature, the Windows binaries have no Authenticode signature, and the macOS app is ad-hoc signed, not notarized. Windows and macOS builds pass CI; desktop installation and interaction still need hands-on testing.
 
 ## Quick start
 
-1. Launch SyncWave on both computers. Open **Settings** from each tray icon. Use the same LAN or enable Tailscale discovery on both devices.
-2. Under **Devices & pairing**, choose the other computer and click **Pair**. Confirm only if the six-digit PIN matches on both screens.
-3. With **Auto sync** enabled, copy text or a screenshot, then paste it on the other computer. For files, open **History** there and choose **Get & copy** before pasting.
+1. Launch SyncWave on both computers. Click each tray icon to open the compact panel (double-click with Ubuntu AppIndicators). Use the same LAN or enable Tailscale discovery on both devices.
+2. Click the monitor with signal waves at the right end of the device row to find devices. Hover over an icon to see the computer name. Click the icon and choose **Pair**. Confirm only if the six-digit PIN matches on both screens.
+3. With **Auto sync** enabled, copy text or a screenshot, then paste it on the other computer. For files, open the tray menu there and choose **Get & copy** before pasting.
 
-**Renaming a device** — Edit the name at the top of Settings. With v0.1.2 or later on both computers, paired devices see the new name while connected or the next time they reconnect. Existing history entries keep their original source names.
+**Tray icon** — Right-click for **Quit** only. With Ubuntu AppIndicators, a single left-click also shows **Quit**. Double-click or middle-click to open the compact panel.
+
+**Appearance** — The panel follows your system’s light or dark theme by default. On GNOME, the panel updates even while it’s open.
+
+**Download folder** — Click the folder icon at the bottom of the menu to open the folder. Hover over it to see the full path.
+
+**Reuse a clip** — Click a local entry to copy it and dismiss the menu. Open **⋯** to see the time and source, sync it again, show downloaded files in their folder, or delete the entry.
+
+**Device icons** — Online computers light up and offline computers appear gray. Click the leftmost icon to rename this computer. With v0.1.2 or later on both computers, paired devices see the new name while connected or the next time they reconnect. Existing history entries keep their original source names.
 
 **Upgrading from DataShare?** Quit the old app before installing. SyncWave reuses the old profile when it finds an existing identity or instance lock and no new identity. Configured receive folders, pairing and history stay in place.
 
@@ -73,16 +81,16 @@ Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, ena
 
 **Privacy:** Pair only trusted computers. The connection is encrypted, but local history and received files are not encrypted by SyncWave. **Pausing sync still records local history.** Quit from the tray to stop recording. History keeps up to 50 entries within a 256 MiB default cache budget. [Security policy](./SECURITY.md)
 
-**Updates:** Open **Settings → Check for updates**. No scheduled checks run. SyncWave verifies the Ed25519-signed manifest, then checks the package size and SHA-256 before asking to install. Linux selects DEB or RPM and requests authorization through `pkexec`. Portable Windows builds and nonstandard Linux installs offer a verified download for manual replacement.
+**Updates** — SyncWave checks quietly when you open the tray menu. A green dot next to the version number means an update is available. Click the version to download and start the upgrade. SyncWave verifies the Ed25519 manifest signature, package size and SHA-256. System installations on Linux require authorization and take effect at the next launch. Portable Windows builds and nonstandard Linux installations open the folder containing the verified package for manual installation.
 
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+V` / `⌘V` | Paste in the destination app |
-| `Ctrl+F` | Search summaries and device names in History on Linux and Windows |
+| `Ctrl+F` | Search summaries and device names in the tray menu on Linux and Windows |
 | `Enter` | In the search box, copy the first result if already on this device |
-| `Esc` | Clear the search, reset the filter, then close History on Linux and Windows |
+| `Esc` | Clear the search, reset the filter, then dismiss the menu on Linux and Windows |
 
 ## Build from source
 
@@ -98,7 +106,8 @@ Use Rust 1.92+ and a native toolchain. Run commands from the repository root. Th
 ```sh
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo build --release --locked --manifest-path src-tauri/Cargo.toml
-src-tauri/target/release/syncwave --settings
+# Both --settings and --history open the same menu. The latter focuses search.
+src-tauri/target/release/syncwave --history
 
 # Linux: deb (default), rpm, or all
 scripts/package-linux.sh all
@@ -123,7 +132,7 @@ Outputs go to `dist/`. Source builds do not trust an update server by default. [
 - Devices discover one another over mDNS (UDP 5353) and connect over TCP 41830 by default. Allow only trusted networks. For Tailscale, both computers need a working Tailscale CLI. SyncWave tries saved addresses before scanning again.
 - Confirm the PIN on both computers. Sessions use X25519 and HKDF with AES-256-GCM or ChaCha20-Poly1305. Transfers check SHA-256 before completion.
 - New profiles live in `~/.local/share/syncwave/`, `%APPDATA%\syncwave\`, or `~/Library/Application Support/SyncWave/`. Protect `identity.json`, `peers.json`, settings and history. The default receive directory is `~/SyncWave/received`.
-- Change the receive limit in Settings → File reception. The `receive_limit_gb` field uses units of 1024³ bytes. `history_limit_mb` controls the separate history cache. Removing a history entry never removes a received file.
+- To change the receive limit, quit SyncWave, edit `receive_limit_gb` in your profile’s `settings.json`, then start SyncWave again. Use a positive whole number in GiB (1024³ bytes). The default is 5. `history_limit_mb` controls the separate history cache. Removing a history entry never removes a received file.
 
 </details>
 

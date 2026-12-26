@@ -1,34 +1,19 @@
-.ds-history .clip-head { padding: 22px 22px 12px; }
-.ds-history button.clip-tab {
-  padding: 5px 13px;
-  border-radius: 9px;
-  background-color: transparent;
-  color: @ds_muted;
-}
-.ds-history button.clip-tab:hover, .ds-history button.clip-more:hover,
-.ds-history button.clip-more:checked { background-color: alpha(@ds_ink, 0.08); }
-.ds-history button.clip-tab:checked { background-color: @ds_soft; color: @ds_accent; font-weight: 600; }
-.ds-history .clip-list { padding: 1px 22px 22px; }
-.ds-history .clip-row { padding-right: 6px; }
-.ds-history .clip-link { color: mix(@theme_fg_color, #2785fc, 0.72); background: alpha(#388aff, 0.13); }
-.ds-history .clip-text { color: mix(@theme_fg_color, #9657ef, 0.70); background: alpha(#975df7, 0.13); }
-.ds-history .clip-file { color: mix(@theme_fg_color, #eb8b10, 0.72); background: alpha(#f6a32e, 0.15); }
-.ds-history .clip-image { color: mix(@theme_fg_color, #e75389, 0.7); background: alpha(#e75389, 0.13); }
-.ds-history button.clip-copy, .ds-history .clip-pending { padding: 9px 8px 9px 13px; border-radius: 12px; }
+.ds-history .clip-head { padding: 7px 10px; border-bottom: 1px solid @ds_line; }
+.ds-history .clip-head entry { background: transparent; padding: 0 4px; }
+.ds-history .clip-head button { background: transparent; padding: 4px; color: @ds_muted; }
+.ds-history .clip-head button:hover { background: alpha(@ds_ink, 0.06); }
+.ds-history .clip-list { padding: 3px 6px; }
+.ds-history .clip-row { min-height: 38px; }
+.ds-history button.clip-copy, .ds-history .clip-pending { padding: 4px 6px; }
 .ds-history button.clip-copy { background-color: transparent; }
-.ds-history button.clip-copy:hover { background-color: alpha(@ds_accent, 0.06); }
+.ds-history button.clip-copy:hover { background-color: alpha(@ds_ink, 0.045); }
 .ds-history button.clip-copy:active { background-color: @ds_soft; }
-.ds-history button.clip-more { background-color: transparent; min-width: 30px; min-height: 30px; padding: 0; color: @ds_muted; }
-.ds-history button.clip-more:hover { color: @ds_ink; }
-.ds-history .clip-glyph { color: alpha(@ds_ink, 0.5); }
-.ds-history button.clip-copy:hover .clip-glyph, .ds-history button.clip-copy:focus .clip-glyph { color: @ds_accent; }
-.ds-history .clip-title { font-weight: 500; font-size: 1.05em; }
-.ds-history button.clip-download image { margin-right: 3px; }
-.ds-history button.clip-download { margin-right: 4px; color: @ds_accent; background-color: @ds_soft; font-weight: 600; }
+.ds-history button.clip-more { background-color: transparent; min-width: 32px; min-height: 32px; padding: 0; color: @ds_muted; }
+.ds-history button.clip-more:hover, .ds-history button.clip-more:checked { background-color: alpha(@ds_ink, 0.08); color: @ds_ink; }
+.ds-history button.clip-download { padding: 4px 6px; color: @ds_accent; background-color: @ds_soft; font-weight: 600; }
 .ds-history button.clip-download:hover { background-color: alpha(@ds_accent, 0.2); }
 .ds-history button.clip-action { padding: 8px 12px; background-color: transparent; }
 .ds-history button.clip-action:hover { background-color: alpha(@ds_ink, 0.08); }
 .ds-history button.clip-delete { color: @ds_danger; }
 .ds-history button.clip-delete:hover { background-color: alpha(#e5484d, 0.12); }
 .ds-history .clip-empty { color: @ds_muted; }
-.ds-history .clip-empty-icon { color: @ds_accent; padding: 18px; background: @ds_soft; border-radius: 20px; }

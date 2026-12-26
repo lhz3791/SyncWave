@@ -24,7 +24,7 @@ python3 scripts/release.py keygen "$HOME/.config/syncwave-release/signing.pem"
 | 仓库 Actions **Variable** | `SYNCWAVE_UPDATE_PUBLIC_KEY` | 命令输出中等号后完整的 Base64 值（保留末尾 `=`），在构建阶段可读 |
 | `release` 环境 **Secret** | `SYNCWAVE_UPDATE_PRIVATE_KEY` | `signing.pem` 的完整多行 PEM；只传给签名步骤，不传给编译、测试和 PR |
 
-工作流从 `github.repository` 获得 `SYNCWAVE_UPDATE_REPO`。若需本地构建带更新能力的客户端，在构建前导出该变量（`owner/repository`，不含 URL、`.git` 或斜线后缀）和上述公钥。两者由 Rust `option_env!` 编译进程序，运行时改环境变量不会改变信任根。未设置时仍可构建、测试和手动安装，但检查更新只显示未配置提示。远程 SSH 打包脚本不会转发本机的环境变量。
+工作流从 `github.repository` 获得 `SYNCWAVE_UPDATE_REPO`。若需本地构建带更新能力的客户端，在构建前导出该变量（`owner/repository`，不含 URL、`.git` 或斜线后缀）和上述公钥。两者由 Rust `option_env!` 编译进程序，运行时改环境变量不会改变信任根。未设置时仍可构建、测试和手动安装，但托盘菜单不会请求更新清单，也不会显示更新绿点。远程 SSH 打包脚本不会转发本机的环境变量。
 
 不要直接替换正式公钥或更改仓库名：现有客户端不会自动信任新密钥或新仓库。密钥丢失或疑似泄露时，停止发布并通过独立可信渠道通知用户手动安装重新绑定公钥的版本。
 

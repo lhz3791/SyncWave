@@ -21,6 +21,7 @@ for pkg in deb rpm; do
   cmp scripts/logo.svg "$tmp/$pkg/usr/share/icons/hicolor/scalable/apps/syncwave.svg"
 done
 cmp "$tmp/"{deb,rpm}/usr/share/applications/syncwave.desktop
+test "$(grep -E '^Name(\[.*\])?=' "$tmp/deb/usr/share/applications/syncwave.desktop")" = 'Name=SyncWave'
 cmp LICENSE "$tmp/rpm/usr/share/licenses/syncwave/LICENSE"
 cmp LICENSE "$tmp/deb/usr/share/doc/syncwave/copyright"
 cmp THIRD-PARTY-NOTICES.txt "$tmp/rpm/usr/share/licenses/syncwave/THIRD-PARTY-NOTICES.txt"

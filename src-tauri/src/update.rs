@@ -1,7 +1,6 @@
-//! 用户主动检查 GitHub Releases。只信任构建时固定的仓库、发布公钥及本平台文件名。
+//! 托盘菜单静默检查 GitHub Releases，用户点击版本号才下载。只信任构建时固定的仓库、发布公钥及本平台文件名。
 use crate::i18n::tr;
 use crate::{
-    history::human_size,
     identity::hex_encode,
     native::{Event, Page},
     state::Core,
@@ -11,11 +10,17 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::Path, process::Stdio, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
-    sync::{oneshot, Semaphore},
+    sync::Semaphore,
 };
 
 #[cfg(test)]
@@ -27,45 +32,103 @@ const MAX_PACKAGE: u64 = 128 * 1024 * 1024;
 static SLOT: Semaphore = Semaphore::const_new(1);
 type Result<T> = std::result::Result<T, String>;
 
-pub(crate) struct Prompt {
-    pub title: String,
-    pub message: String,
-    pub accept: Option<&'static str>,
-    pub reply: oneshot::Sender<bool>,
+struct Release {
+    version: String,
+    url: String,
+    package: Package,
+    exe: PathBuf,
+    asset: Asset,
 }
 
-async fn prompt(core: &Core, title: &str, message: String, accept: Option<&'static str>) -> bool {
-    let (reply, answer) = oneshot::channel();
-    core.emit(Event::UpdatePrompt(Prompt {
-        title: title.into(),
-        message,
-        accept,
-        reply,
-    }));
-    answer.await.unwrap_or(false)
+#[derive(Default)]
+struct Updates {
+    offer: Option<Release>,
+    last_probe: Option<Instant>,
+    installing: bool,
+    installed: bool,
 }
 
-pub(crate) fn check(core: &Arc<Core>) {
-    let Ok(permit) = SLOT.try_acquire() else {
-        core.emit(Event::Notice(
-            tr("SyncWave 更新", "SyncWave Update").into(),
-            tr("更新任务正在进行中", "An update is already in progress.").into(),
-        ));
+impl Updates {
+    fn take_offer(&mut self) -> Option<Release> {
+        let release = self.offer.take()?;
+        self.installing = true;
+        Some(release)
+    }
+
+    fn finish(&mut self, release: Release, success: bool) {
+        self.installing = false;
+        self.installed = success;
+        if !success {
+            self.offer = Some(release);
+        }
+    }
+
+    fn accept_probe(&mut self, offer: Option<Release>) {
+        // A click can start an installation while the manifest is in flight.
+        if !self.installing && !self.installed {
+            self.offer = offer;
+        }
+    }
+}
+
+static UPDATES: std::sync::LazyLock<Mutex<Updates>> =
+    std::sync::LazyLock::new(|| Mutex::new(Updates::default()));
+
+pub(crate) fn available() -> bool {
+    UPDATES.lock().unwrap().offer.is_some()
+}
+
+pub(crate) fn probe(core: &Arc<Core>) {
+    let (Some(repo), Some(key)) = (
+        option_env!("SYNCWAVE_UPDATE_REPO"),
+        option_env!("SYNCWAVE_UPDATE_PUBLIC_KEY"),
+    ) else {
         return;
     };
+    if repo.is_empty() || key.is_empty() {
+        return;
+    }
+    let Ok(permit) = SLOT.try_acquire() else {
+        return;
+    };
+    {
+        let mut state = UPDATES.lock().unwrap();
+        if state.installing
+            || state.installed
+            || state
+                .last_probe
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(300))
+        {
+            return;
+        }
+        state.last_probe = Some(Instant::now());
+    }
     let core = core.clone();
     tokio::spawn(async move {
         let _permit = permit;
-        if let Err(message) = run(&core).await {
-            prompt(
-                &core,
-                &tr_format!("更新未完成 · v{CURRENT}", "Update failed · v{CURRENT}"),
-                message,
-                None,
-            )
-            .await;
+        match lookup(repo, key).await {
+            Ok(offer) => {
+                UPDATES.lock().unwrap().accept_probe(offer);
+                core.emit(Event::Changed(Page::Settings));
+            }
+            Err(error) => log::debug!("更新检查失败: {error}"),
         }
-        core.emit(Event::Status(Page::Settings, String::new()));
+    });
+}
+
+pub(crate) fn upgrade(core: &Arc<Core>) {
+    let Some(release) = UPDATES.lock().unwrap().take_offer() else {
+        return;
+    };
+    let core = core.clone();
+    core.emit(Event::Changed(Page::Settings));
+    tokio::spawn(async move {
+        let result = download(&core, &release).await;
+        UPDATES.lock().unwrap().finish(release, result.is_ok());
+        if let Err(error) = result {
+            log::warn!("更新未完成: {error}");
+        }
+        core.emit(Event::Changed(Page::Settings));
     });
 }
 
@@ -242,7 +305,7 @@ impl Asset {
         Ok(())
     }
 
-    // 用户可能长时间停留在安装确认框。交给系统安装器之前再从磁盘读回核验。
+    // 交给系统安装器之前再从磁盘读回核验。
     async fn verify_file(&self, path: &Path) -> Result<()> {
         let meta = tokio::fs::symlink_metadata(path)
             .await
@@ -280,14 +343,13 @@ impl Asset {
     }
 }
 
-// 只在手动更新时调用系统 curl。禁用用户配置和非 HTTPS 重定向，不经 shell；
+// 使用系统 curl。禁用用户配置和非 HTTPS 重定向，不经 shell；
 // 即便系统 curl 较旧、不限制分块响应，读取端也只允许 limit + 1 字节。
 async fn fetch(
     url: &str,
     limit: u64,
     destination: &mut (impl tokio::io::AsyncWrite + Unpin),
     timeout_secs: u32,
-    mut progress: impl FnMut(u64),
 ) -> Result<()> {
     #[cfg(windows)]
     let curl = std::path::PathBuf::from(
@@ -353,7 +415,6 @@ async fn fetch(
         destination.write_all(&buf[..n]).await.map_err(|e| {
             tr_format!("写入更新文件失败：{e}", "Cannot write the update file: {e}")
         })?;
-        progress(total);
     }
     let status = child.wait().await.map_err(|_| {
         tr(
@@ -387,42 +448,19 @@ async fn fetch(
     destination.flush().await.map_err(|e| e.to_string())
 }
 
-async fn run(core: &Core) -> Result<()> {
-    let source = match (option_env!("SYNCWAVE_UPDATE_REPO"), option_env!("SYNCWAVE_UPDATE_PUBLIC_KEY")) {
-        (Some(repo), Some(key)) if !repo.is_empty() && !key.is_empty() => Source::new(repo, key)?,
-        _ => return Err(tr("此构建未配置可信更新源。请从项目 Releases 手动更新，或按发布文档配置仓库和公钥后重新构建。", "No trusted update source is configured. Download a release manually or rebuild with a repository and public key.").into()),
-    };
+async fn lookup(repo: &str, key: &str) -> Result<Option<Release>> {
+    let source = Source::new(repo, key)?;
     let base = format!("https://github.com/{}/releases", source.repository);
-    let checking = tr_format!(
-        "正在检查更新 · v{CURRENT}",
-        "Checking for updates · v{CURRENT}"
-    );
-    core.emit(Event::Status(Page::Settings, checking.clone()));
-    core.emit(Event::Notice(
-        tr("SyncWave 更新", "SyncWave Update").into(),
-        checking,
-    ));
     let mut bytes = Vec::new();
     fetch(
         &format!("{base}/latest/download/update.json"),
         MAX_MANIFEST,
         &mut bytes,
         25,
-        |_| {},
     )
     .await?;
     let Some(manifest) = source.verify(&bytes, CURRENT)? else {
-        prompt(
-            core,
-            tr("已是最新版本", "Up to date"),
-            tr_format!(
-                "SyncWave v{CURRENT} · 未发现更高的正式版本。",
-                "SyncWave v{CURRENT} · No newer stable release is available."
-            ),
-            None,
-        )
-        .await;
-        return Ok(());
+        return Ok(None);
     };
     let exe = std::env::current_exe().map_err(|_| {
         tr(
@@ -439,25 +477,38 @@ async fn run(core: &Core) -> Result<()> {
     } else {
         Package::target(std::env::consts::OS, std::env::consts::ARCH, portable)?
     };
+    select_release(manifest, package, exe).map(Some)
+}
+
+fn select_release(mut manifest: Manifest, package: Package, exe: PathBuf) -> Result<Release> {
     let version = manifest.version;
     let name = package.filename(&version);
-    let asset = manifest.files.get(&name).ok_or(tr(
+    let asset = manifest.files.remove(&name).ok_or(tr(
         "新版本尚未提供当前系统和架构的安装包。",
         "No package is available for this system and architecture.",
     ))?;
     asset.validate()?;
-    let message = tr_format!("当前版本：v{CURRENT}\n来源：github.com/{}\n{name} · {}\n\n是否下载？校验通过后会再次询问是否安装。", "Installed: v{CURRENT}\nSource: github.com/{}\n{name} · {}\n\nDownload now? You will be asked before installation.", source.repository, human_size(asset.size));
-    if !prompt(
-        core,
-        &tr_format!("发现新版本 v{version}", "Update available: v{version}"),
-        message,
-        Some(tr("下载更新", "Download update")),
-    )
-    .await
-    {
-        return Ok(());
-    }
+    let url = format!(
+        "https://github.com/{}/releases/download/v{version}/{name}",
+        manifest.repository
+    );
+    Ok(Release {
+        version,
+        url,
+        package,
+        exe,
+        asset,
+    })
+}
 
+async fn download(core: &Core, release: &Release) -> Result<()> {
+    let Release {
+        version,
+        url,
+        package,
+        exe,
+        asset,
+    } = release;
     let cache = dirs::cache_dir()
         .ok_or(tr("无法定位缓存目录。", "Cache directory not found."))?
         .join("syncwave/updates");
@@ -465,41 +516,14 @@ async fn run(core: &Core) -> Result<()> {
     let tmp = tempfile::NamedTempFile::new_in(&cache).map_err(|e| e.to_string())?;
     let (file, path) = tmp.into_parts();
     let mut file = tokio::fs::File::from_std(file);
-    core.emit(Event::Notice(
-        tr("正在下载更新", "Downloading update").into(),
-        format!("v{version} · {}", human_size(asset.size)),
-    ));
-    let url = format!("{base}/download/v{version}/{name}");
-    let mut reported = 0;
-    core.emit(Event::Status(
-        Page::Settings,
-        tr("正在下载更新…", "Downloading update…").into(),
-    ));
-    fetch(&url, asset.size, &mut file, 180, |n| {
-        let pct = n * 100 / asset.size;
-        if pct >= reported + 5 {
-            reported = pct;
-            core.emit(Event::Status(
-                Page::Settings,
-                tr_format!(
-                    "正在下载 v{version} · {pct}%",
-                    "Downloading v{version} · {pct}%"
-                ),
-            ));
-        }
-    })
-    .await?;
-    core.emit(Event::Status(
-        Page::Settings,
-        tr("正在校验安装包…", "Verifying package…").into(),
-    ));
+    fetch(url, asset.size, &mut file, 180).await?;
     file.sync_all().await.map_err(|e| e.to_string())?;
     drop(file);
     asset.verify_file(&path).await?;
-    let dest = cache.join(name);
+    let dest = cache.join(package.filename(version));
     path.persist(&dest)
         .map_err(|e| tr_format!("保存安装包失败：{e}", "Cannot save the package: {e}"))?;
-    install(core, &package, &exe, &dest, &version, asset).await
+    install(core, package, exe, &dest, asset).await
 }
 
 async fn install(
@@ -507,58 +531,26 @@ async fn install(
     package: &Package,
     exe: &Path,
     dest: &Path,
-    version: &str,
     asset: &Asset,
 ) -> Result<()> {
-    let title = tr_format!(
-        "v{version} 已通过签名与文件校验",
-        "Signature and package verified · v{version}"
-    );
+    // Portable and non-system installations require a manual file replacement.
     let manual = match package {
-        Package::Portable => Some(tr("退出 SyncWave 后，用下载的程序替换旧的便携版。", "Quit SyncWave and replace the portable executable with the downloaded file.")),
-        Package::Deb(_) | Package::Rpm(_)
-            if exe != Path::new("/usr/bin/syncwave")
+        Package::Portable => true,
+        Package::Deb(_) | Package::Rpm(_) => {
+            exe != Path::new("/usr/bin/syncwave")
                 || !Path::new("/usr/bin/pkexec").is_file()
-                || !Path::new(package.linux_installer()[0]).is_file() =>
-        {
-            Some(tr("请使用系统软件安装器打开此安装包，安装后从系统菜单启动新版本。", "Open the package in your system installer, then start the new version from the applications menu."))
+                || !Path::new(package.linux_installer()[0]).is_file()
         }
-        _ => None,
+        _ => false,
     };
-    if let Some(hint) = manual {
-        let message = tr_format!(
-            "{hint}\n\n{}\n\n是否打开安装包所在文件夹？",
-            "{hint}\n\n{}\n\nOpen the containing folder?",
-            dest.display()
-        );
-        if prompt(core, &title, message, Some(tr("打开文件夹", "Open folder"))).await {
-            open::that_detached(
-                dest.parent()
-                    .ok_or(tr("找不到下载目录。", "Download folder not found."))?,
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        return Ok(());
-    }
-    let question = match package {
-        Package::Deb(_) => tr("是否通过系统授权安装 Debian 包？安装成功后可选择重启 SyncWave。", "Authorize installation of the Debian package? You can restart SyncWave after installation."),
-        Package::Rpm(_) => tr("是否通过系统授权升级 RPM 包？安装成功后可选择重启 SyncWave。", "Authorize the RPM upgrade? You can restart SyncWave after installation."),
-        Package::Dmg(_) => {
-            tr("是否打开磁盘映像并退出 SyncWave？请将新版拖入「应用程序」替换旧版后重新打开。", "Open the disk image and quit SyncWave? Drag the new app into Applications to replace the old one, then reopen it.")
-        }
-        _ => tr("是否启动安装程序并退出 SyncWave？完成安装后重新打开即可。", "Start the installer and quit SyncWave? Reopen the app after installation."),
-    };
-    if !prompt(
-        core,
-        &title,
-        format!("{question}\n\n{}", dest.display()),
-        Some(tr("继续安装", "Install")),
-    )
-    .await
-    {
-        return Ok(());
-    }
     asset.verify_file(dest).await?;
+    if manual {
+        return open::that_detached(
+            dest.parent()
+                .ok_or(tr("找不到下载目录。", "Download folder not found."))?,
+        )
+        .map_err(|e| e.to_string());
+    }
     if core.transfers_active() {
         return Err(tr(
             "正在传输文件或图片，请在传输完成后重试。",
@@ -568,10 +560,6 @@ async fn install(
     }
     match package {
         Package::Deb(_) | Package::Rpm(_) => {
-            core.emit(Event::Status(
-                Page::Settings,
-                tr("正在等待系统安装…", "Waiting for the installer…").into(),
-            ));
             let status = Command::new("/usr/bin/pkexec")
                 .args(package.linux_installer())
                 .arg(dest)
@@ -588,32 +576,6 @@ async fn install(
                 ));
             }
             let _ = std::fs::remove_file(dest);
-            #[cfg(target_os = "linux")]
-            if prompt(
-                core,
-                tr("安装成功", "Installation complete"),
-                tr_format!(
-                    "v{version} 已安装，是否立即重启 SyncWave？",
-                    "v{version} is installed. Restart SyncWave now?"
-                ),
-                Some(tr("立即重启", "Restart now")),
-            )
-            .await
-            {
-                use std::os::unix::process::CommandExt;
-                if core.transfers_active() {
-                    return Err(tr(
-                        "传输进行中，请稍后手动重启。",
-                        "Transfer in progress. Restart manually when it finishes.",
-                    )
-                    .into());
-                }
-                let e = std::process::Command::new(exe).arg("--settings").exec();
-                return Err(tr_format!(
-                    "无法重启，请手动启动新版本：{e}",
-                    "Could not restart. Launch the new version manually: {e}"
-                ));
-            }
         }
         Package::Windows => {
             std::process::Command::new(dest)

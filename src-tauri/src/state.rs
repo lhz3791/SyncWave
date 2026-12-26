@@ -175,7 +175,7 @@ pub struct Core {
     dialing: Mutex<HashSet<String>>,
     /// 最近一次真正连上的地址：device_id → "ip:port"（重连时优先试它）
     last_good_addr: Mutex<HashMap<String, String>>,
-    /// 发现需求通道（开设置窗口 / 重连失败时投递）——后台不做周期扫描
+    /// 发现需求通道（展开托盘菜单 / 重连失败时投递）——后台不做周期扫描
     discovery_req: tokio::sync::mpsc::Sender<()>,
     /// 「慢速扫描」限流：对端长期离线时，退避拉满后每 10 分钟才主动发现一次
     last_slow_sweep_ms: std::sync::atomic::AtomicU64,
@@ -463,7 +463,7 @@ impl Core {
         self.sending.lock().unwrap().remove(key);
     }
 
-    /// 按需拉取的下载进度（按历史条目 id 索引，供历史窗口轮询）
+    /// 按需拉取的下载进度（按历史条目 id 索引，供菜单显示）
     pub fn set_progress(&self, history_id: &str, pct: u8) {
         self.progress
             .lock()

@@ -26,7 +26,7 @@ impl Setting {
             Self::Sync => tr("自动同步", "Auto sync"),
             Self::Notify => tr("系统通知", "Notifications"),
             Self::Autostart => tr("开机启动", "Start at login"),
-            Self::Tailscale => tr("Tailscale 发现", "Tailscale discovery"),
+            Self::Tailscale => tr("Tailscale 发现", "Tailscale"),
         }
     }
 
@@ -50,9 +50,7 @@ impl Setting {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
-    SwitchLanguage,
     Rename(String),
-    ReceiveLimit(String),
     Toggle(Setting, bool),
     ReceiveDir,
     Discover,
@@ -66,16 +64,42 @@ pub(crate) enum Action {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DevicePlatform {
+    Windows,
+    MacOS,
+    Linux,
+    Other,
+}
+
+impl DevicePlatform {
+    pub fn from_os(os: &str) -> Self {
+        match os.to_ascii_lowercase().as_str() {
+            "windows" => Self::Windows,
+            "macos" => Self::MacOS,
+            "linux" => Self::Linux,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowKind {
-    Device,
+    Pairing,
+    Device {
+        platform: DevicePlatform,
+        online: bool,
+    },
     Text,
     Link,
     Path,
-    Image { pending: bool },
-    Files { pending: bool },
+    Image {
+        pending: bool,
+    },
+    Files {
+        pending: bool,
+    },
 }
 
-#[cfg(any(target_os = "linux", windows, test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Filter {
     #[default]
@@ -86,7 +110,6 @@ pub(crate) enum Filter {
     Files,
 }
 
-#[cfg(any(target_os = "linux", windows, test))]
 impl Filter {
     pub fn tabs() -> [(Self, &'static str); 5] {
         [
@@ -174,88 +197,82 @@ pub(crate) fn line(text: &str) -> String {
 
 pub(crate) fn rows(core: &Core, page: Page) -> Vec<Row> {
     match page {
-        Page::History => history(core),
+        Page::History => history(core).collect(),
         Page::Settings => devices(core),
     }
 }
 
-fn history(core: &Core) -> Vec<Row> {
-    core.history
-        .list()
-        .into_iter()
-        .map(|it| {
-            let id = &it.id;
-            let time = chrono::DateTime::from_timestamp_millis(it.ts_ms as i64)
-                .map(|t| {
-                    t.with_timezone(&chrono::Local)
-                        .format("%m-%d %H:%M")
-                        .to_string()
-                })
-                .unwrap_or_default();
-            let source = if it.direction == "in" {
-                line(&it.origin_device_name)
-            } else {
-                tr("本机", "Local").into()
-            };
-            let mut row = Row {
-                kind: RowKind::from_payload(&it.payload),
-                id: id.clone(),
-                title: line(&it.summary()),
-                detail: format!("{time} · {source}"),
-                thumb: None,
-                buttons: vec![],
-            };
-            if it.is_pending() {
-                if let Some(pct) = core.progress_of(id) {
-                    row.detail =
-                        tr_format!("下载中 {pct}% · {}", "Downloading {pct}% · {}", row.detail);
-                } else {
-                    row.buttons
-                        .push((tr("下载并复制", "Get & copy"), Action::Paste(id.clone())));
-                }
+fn history(core: &Core) -> impl Iterator<Item = Row> + '_ {
+    core.history.list().into_iter().map(move |it| {
+        let id = &it.id;
+        let time = chrono::DateTime::from_timestamp_millis(it.ts_ms as i64)
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%m-%d %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        let source = if it.direction == "in" {
+            line(&it.origin_device_name)
+        } else {
+            tr("本机", "Local").into()
+        };
+        let mut row = Row {
+            kind: RowKind::from_payload(&it.payload),
+            id: id.clone(),
+            title: line(&it.summary()),
+            detail: format!("{time} · {source}"),
+            thumb: None,
+            buttons: vec![],
+        };
+        if it.is_pending() {
+            if let Some(pct) = core.progress_of(id) {
+                row.title = tr_format!("下载中 {pct}% · {}", "Downloading {pct}% · {}", row.title);
             } else {
                 row.buttons
-                    .push((tr("复制", "Copy"), Action::Paste(id.clone())));
-                row.buttons
-                    .push((tr("同步", "Sync"), Action::Resend(id.clone())));
-                match &it.payload {
-                    HistoryPayload::Image { thumb, .. } if !thumb.is_empty() => {
-                        row.thumb = Some(core.history.blob_path(thumb));
-                    }
-                    HistoryPayload::Files { .. } => row
-                        .buttons
-                        .push((tr("目录", "Folder"), Action::Folder(id.clone()))),
-                    _ => {}
-                }
+                    .push((tr("下载并复制", "Get & copy"), Action::Paste(id.clone())));
             }
+        } else {
             row.buttons
-                .push((tr("删除", "Delete"), Action::Delete(id.clone())));
-            row
-        })
-        .collect()
+                .push((tr("复制", "Copy"), Action::Paste(id.clone())));
+            row.buttons
+                .push((tr("同步", "Sync"), Action::Resend(id.clone())));
+            match &it.payload {
+                HistoryPayload::Image { thumb, .. } if !thumb.is_empty() => {
+                    row.thumb = Some(core.history.blob_path(thumb));
+                }
+                HistoryPayload::Files { .. } => row
+                    .buttons
+                    .push((tr("目录", "Folder"), Action::Folder(id.clone()))),
+                _ => {}
+            }
+        }
+        row.buttons
+            .push((tr("删除", "Delete"), Action::Delete(id.clone())));
+        row
+    })
 }
 
 fn prompt(id: &str, name: &str, pin: &str, incoming: bool) -> Row {
     Row {
-        kind: RowKind::Device,
+        kind: RowKind::Pairing,
         id: id.into(),
-        title: tr_format!(
-            "核对 PIN  {pin}  ·  {}",
-            "Check PIN  {pin}  ·  {}",
-            line(name)
+        title: tr_format!("核对 PIN  {pin}", "Check PIN  {pin}"),
+        detail: format!(
+            "{}\n{}",
+            line(name),
+            if incoming {
+                tr(
+                    "收到配对请求 · 两端数字一致才确认",
+                    "Pairing request · Confirm only if both PINs match",
+                )
+            } else {
+                tr(
+                    "发起配对 · 两端数字一致才确认",
+                    "Pairing · Confirm only if both PINs match",
+                )
+            }
         ),
-        detail: if incoming {
-            tr(
-                "收到配对请求 · 两端数字一致才确认",
-                "Pairing request · Confirm only if both PINs match",
-            )
-        } else {
-            tr(
-                "发起配对 · 两端数字一致才确认",
-                "Pairing · Confirm only if both PINs match",
-            )
-        }
-        .into(),
         thumb: None,
         buttons: vec![
             (tr("确认", "Confirm"), Action::Respond(id.into(), true)),
@@ -271,6 +288,10 @@ fn devices(core: &Core) -> Vec<Row> {
     }
     if let Some(p) = core.pairing.outgoing.lock().unwrap().as_ref() {
         rows.push(prompt(&p.request_id, &p.peer_name, &p.pin, false));
+    }
+    // 配对时暂用设备栏核对 PIN，响应后恢复图标。
+    if !rows.is_empty() {
+        return rows;
     }
     let mut paired = core.peers.all();
     let found = core.registry.all();
@@ -314,21 +335,25 @@ fn device_rows(
             (tr("配对", "Pair"), Action::Pair(id.into()))
         };
         let short: String = id.chars().take(8).collect();
-        let platform = match platform {
-            "windows" => "Windows",
-            "macos" => "macOS",
-            "linux" => "Linux",
-            other => other,
+        let os = DevicePlatform::from_os(platform);
+        let platform = match os {
+            DevicePlatform::Windows => "Windows",
+            DevicePlatform::MacOS => "macOS",
+            DevicePlatform::Linux => "Linux",
+            DevicePlatform::Other => platform,
         };
         let row = Row {
-            kind: RowKind::Device,
+            kind: RowKind::Device {
+                platform: os,
+                online: connected,
+            },
             id: id.into(),
             title: line(name),
             detail: format!("{status} · {} · {short}", line(platform)),
             thumb: None,
             buttons: vec![button],
         };
-        list.push((!paired, !connected, row));
+        list.push((!paired, row));
     };
     for p in paired {
         // 发现记录可能滞后，不能覆盖已配对设备通过加密会话确认的名称。
@@ -347,8 +372,9 @@ fn device_rows(
             add(&d.device_id, &d.name, &d.platform, false, true);
         }
     }
-    list.sort_by(|a, b| (a.0, a.1, &a.2.title, &a.2.id).cmp(&(b.0, b.1, &b.2.title, &b.2.id)));
-    list.into_iter().map(|(_, _, row)| row).collect()
+    // 同系统图标外观相同，连接状态变化时不移动设备。
+    list.sort_by(|a, b| (a.0, &a.1.title, &a.1.id).cmp(&(b.0, &b.1.title, &b.1.id)));
+    list.into_iter().map(|(_, row)| row).collect()
 }
 
 pub(crate) fn perform(core: &Arc<Core>, page: Page, action: Action) {
@@ -370,17 +396,6 @@ pub(crate) fn perform(core: &Arc<Core>, page: Page, action: Action) {
 async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
     use Action::*;
     match action {
-        SwitchLanguage => {
-            use crate::config::Language;
-            let language = if crate::i18n::english() {
-                Language::Zh
-            } else {
-                Language::En
-            };
-            core.config.update(|s| s.language = language)?;
-            core.emit(Event::LanguageChanged);
-            Ok("")
-        }
         Rename(name) => {
             let name = name.trim();
             if !crate::config::valid_device_name(name) {
@@ -420,27 +435,6 @@ async fn execute(core: Arc<Core>, action: Action) -> AppResult<&'static str> {
                 core.request_discovery();
             }
             Ok(tr("设置已保存", "Settings saved"))
-        }
-        ReceiveLimit(value) => {
-            let gb = value
-                .trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| {
-                    AppError::Config(
-                        tr(
-                            "接收目录上限请输入正整数（GB）",
-                            "Enter a positive whole number in GB.",
-                        )
-                        .into(),
-                    )
-                })?;
-            core.config.update(|s| s.receive_limit_gb = gb)?;
-            Ok(tr(
-                "接收目录上限已保存，已有文件不会被删除",
-                "Limit saved. Existing files are safe.",
-            ))
         }
         ReceiveDir => {
             let path = core.config.get().receive_dir;
@@ -556,35 +550,6 @@ mod tests {
             last_seen_ms,
         }
     }
-    #[tokio::test]
-    async fn receive_limit_default_validation_and_persistence() {
-        use crate::{config::Config, identity::Identity, peers::PeerStore};
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path();
-        std::fs::write(path.join("settings.json"), r#"{"device_name":"old"}"#).unwrap();
-        let core = Core::new(
-            Arc::new(Config::load(path).unwrap()),
-            Arc::new(Identity::load_or_create(path).unwrap()),
-            Arc::new(PeerStore::load(path).unwrap()),
-            true,
-        )
-        .unwrap();
-        assert_eq!(core.config.get().receive_limit_gb, 5);
-        for bad in ["", "0", "-2", "1.5", "99999999999"] {
-            assert!(execute(core.clone(), Action::ReceiveLimit(bad.into()))
-                .await
-                .is_err());
-        }
-        assert_eq!(core.config.get().receive_limit_gb, 5);
-        execute(core.clone(), Action::ReceiveLimit("12".into()))
-            .await
-            .unwrap();
-        assert_eq!(core.config.get().receive_limit_gb, 12);
-        let saved = Config::load(path).unwrap().get();
-        assert_eq!(saved.receive_limit_gb, 12);
-        assert_eq!(saved.device_name, "old");
-    }
-
     #[test]
     fn clipboard_previews_distinguish_links_and_paths_from_files() {
         for (value, kind) in [
@@ -657,13 +622,57 @@ mod tests {
     #[test]
     fn paired_device_stays_visible_when_offline() {
         let rows = device_rows(&[peer()], &[], &[], 1_000_000);
-        assert!(rows[0].detail.starts_with("离线"));
+        assert!(rows[0].detail.starts_with(tr("离线", "Offline")));
         assert_eq!(rows[0].buttons[0].1, Action::Unpair("aaaa".into()));
     }
     #[test]
+    fn connection_changes_color_without_reordering_devices() {
+        let mut a = peer();
+        a.name = "A".into();
+        let mut b = a.clone();
+        b.name = "B".into();
+        b.device_id = "bbbb".into();
+        let paired = [a, b];
+        for (id, first_online) in [("aaaa", true), ("bbbb", false)] {
+            let rows = device_rows(&paired, &[dev("cccc", 0)], &[id.into()], 1000);
+            assert_eq!(
+                rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+                ["aaaa", "bbbb", "cccc"]
+            );
+            assert!(
+                matches!(rows[0].kind, RowKind::Device { online, .. } if online == first_online)
+            );
+            assert!(
+                matches!(rows[1].kind, RowKind::Device { online, .. } if online != first_online)
+            );
+            assert!(matches!(rows[2].kind, RowKind::Device { online: true, .. }));
+        }
+    }
+
+    #[test]
+    fn device_icons_use_platform_metadata_and_keep_the_short_id() {
+        for (platform, expected) in [
+            ("Windows", DevicePlatform::Windows),
+            ("macos", DevicePlatform::MacOS),
+            ("linux", DevicePlatform::Linux),
+            ("other", DevicePlatform::Other),
+        ] {
+            let mut device = peer();
+            device.platform = platform.into();
+            device.device_id = "12345678abcdef00".into();
+            let rows = device_rows(&[device], &[], &[], 0);
+            assert!(
+                matches!(rows[0].kind, RowKind::Device { platform, .. } if platform == expected)
+            );
+            assert!(rows[0].detail.ends_with("12345678"));
+        }
+    }
+
+    #[test]
     fn pin_actions_bind_the_original_request() {
         let row = prompt("id", "设备\n\0", "012345", true);
-        assert!(row.title.starts_with("核对 PIN  012345"));
+        assert_eq!(row.title, tr("核对 PIN  012345", "Check PIN  012345"));
+        assert!(row.detail.starts_with("设备"));
         assert!(!row.title.contains(['\0', '\n']));
         assert_eq!(row.buttons[0].1, Action::Respond("id".into(), true));
         assert_eq!(row.buttons[1].1, Action::Respond("id".into(), false));

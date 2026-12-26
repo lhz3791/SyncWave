@@ -1,21 +1,11 @@
 //! The UI and background notifications share one language per process. Only
 //! application-owned literals are translated, never user content or protocol IDs.
-use crate::config::Language;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::LazyLock;
 
-static ENGLISH: AtomicBool = AtomicBool::new(false);
+static ENGLISH: LazyLock<bool> = LazyLock::new(|| !system_is_chinese());
 
 pub(crate) fn english() -> bool {
-    ENGLISH.load(Ordering::Relaxed)
-}
-
-pub(crate) fn apply(language: Language) {
-    let en = match language {
-        Language::System => !system_is_chinese(),
-        Language::Zh => false,
-        Language::En => true,
-    };
-    ENGLISH.store(en, Ordering::Relaxed);
+    *ENGLISH
 }
 
 pub(crate) fn tr(zh: &'static str, en: &'static str) -> &'static str {
@@ -40,6 +30,7 @@ macro_rules! tr_format {
 #[cfg(any(not(windows), test))]
 fn chinese_locale(locale: &str) -> bool {
     locale
+        .trim()
         .split(['-', '_', '.', '@', ':'])
         .next()
         .is_some_and(|s| s.eq_ignore_ascii_case("zh"))
@@ -47,10 +38,10 @@ fn chinese_locale(locale: &str) -> bool {
 
 #[cfg(target_os = "linux")]
 fn system_is_chinese() -> bool {
-    ["LC_ALL", "LANGUAGE", "LC_MESSAGES", "LANG"]
+    ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .filter_map(|key| std::env::var(key).ok())
-        .find(|s| !s.is_empty())
+        .find(|s| !s.trim().is_empty())
         .is_some_and(|s| chinese_locale(&s))
 }
 

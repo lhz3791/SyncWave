@@ -19,7 +19,7 @@
 <br />
 
 <p align="center">
-  <img src="design/preview-dark.png" width="100%" alt="SyncWave 在 Linux 上的历史和设置窗口，使用模拟数据" />
+  <img src="design/preview-dark.png" width="352" alt="SyncWave 在 Linux 上的托盘菜单，使用模拟数据" />
 </p>
 
 ## 为什么选择 SyncWave？
@@ -42,17 +42,25 @@
 | Windows 便携版 · x64 | `SyncWave_portable.exe` | 直接运行 |
 | macOS · Apple Silicon | `SyncWave_*_arm64.dmg` | 将 SyncWave 拖入「应用程序」 |
 
-Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘。GNOME 用户可启用 AppIndicator 扩展。Wayland 剪贴板依赖合成器支持 data-control，否则会尝试 X11。首次启动时界面跟随系统语言，可在设置底部点击 **English / 简体中文** 立即切换，重启后仍会保留选择。
+Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘。GNOME 用户可启用 AppIndicator 扩展。Wayland 剪贴板依赖合成器支持 data-control，否则会尝试 X11。每次启动时，SyncWave 根据系统语言选择界面语言。中文系统使用简体中文，其他情况默认使用英文。
 
 > 首次下载请对照 `SHA256SUMS` 核验文件。更新清单有独立签名，但 RPM 未做 GPG 签名，Windows 未做 Authenticode 签名，macOS 使用临时签名、未公证。Windows 和 macOS 已通过原生 CI 构建与测试，桌面安装与交互仍待实机验证。
 
 ## 快速上手
 
-1. 在两台电脑上启动 SyncWave，从托盘打开 **设置**。两台电脑应在同一局域网，或都已连接 Tailscale 并开启相应的发现选项。
-2. 在 **设备与配对** 中找到对方，点击 **配对**。核对两边显示的 6 位 PIN，完全一致再确认。
-3. 开启 **自动同步**。复制文本或截图后，在另一台电脑上直接粘贴。传文件时，先在接收端打开 **历史**，点击 **下载并复制**，再粘贴到目标目录。
+1. 在两台电脑上启动 SyncWave，点击托盘图标展开紧凑面板（使用 Ubuntu AppIndicators 时请双击）。两台电脑应在同一局域网，或都已连接 Tailscale 并开启相应的发现选项。
+2. 点击设备栏右侧带信号波纹的电脑图标查找设备。悬停在图标上查看电脑名称，点击目标电脑的图标并选择配对。核对两边显示的 6 位 PIN，完全一致再确认。
+3. 开启 **自动同步**。复制文本或截图后，在另一台电脑上直接粘贴。传文件时，先在接收端展开托盘菜单，点击 **下载并复制**，再粘贴到目标目录。
 
-**修改设备名称** — 在设置顶部编辑名称。两端均使用 v0.1.2 或更高版本时，已连接的设备会立即显示新名称，离线设备会在下次连接时更新。已有历史保留复制时的来源名称。
+**托盘图标** — 右键菜单仅含 **退出**。使用 Ubuntu AppIndicators 时，左键单击也会显示 **退出**，双击或点击鼠标中键可打开紧凑面板。
+
+**外观** — 面板默认跟随系统的浅色或深色设置。在 GNOME 中切换外观时，已打开的面板会同步更新。
+
+**接收目录** — 点击菜单左下角的文件夹图标打开目录，悬停可查看完整路径。
+
+**再次复制** — 点击菜单中已保存在本机的记录即可复制并收起菜单。点击右侧的 **⋯** 可查看时间和来源、重新同步、打开已下载文件所在的目录或删除记录。
+
+**设备栏** — 亮色代表在线，灰色代表离线。点击最左侧的本机图标修改名称。两端均使用 v0.1.2 或更高版本时，已连接的设备会立即显示新名称，离线设备会在下次连接时更新。已有历史保留复制时的来源名称。
 
 **从 DataShare 升级？** 请先从托盘退出旧版，再安装 SyncWave。检测到旧版身份或实例锁、且新目录还没有身份时，程序会沿用原来的数据目录，保留接收路径、配对和历史。[迁移说明](./docs/DEVELOPMENT.zh-CN.md#从-datashare-升级)
 
@@ -73,16 +81,16 @@ Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘�
 
 **隐私与历史：** 只配对可信设备。传输过程加密，但本地历史和接收文件没有额外加密。**暂停同步仍会记录本机历史**，如需停止记录，请从托盘退出。历史最多 50 条，缓存默认上限 256 MiB。[安全说明](./SECURITY.md)
 
-**在线更新：** 打开 **设置 → 检查更新**，程序不会定时检查。客户端先验证更新清单的 Ed25519 签名，再校验安装包大小与 SHA-256，安装前会再次征求确认。Linux 会选择 DEB 或 RPM，通过 `pkexec` 请求授权；Windows 便携版、Linux 非标准安装路径或缺少安装工具时，需手动替换或安装已校验的文件。
+**在线更新** — 展开托盘菜单时，SyncWave 会静默检查更新。版本号旁出现绿点时，点击版本号即可下载并启动升级。程序会验证更新清单的 Ed25519 签名、安装包大小和 SHA-256。Linux 系统安装需要授权，新版本在下次启动时生效。Windows 便携版和非标准 Linux 安装会打开已校验的安装包所在目录，供手动替换或安装。
 
 ## 快捷键
 
 | 快捷键 | 功能 |
 | --- | --- |
 | `Ctrl+V` / `⌘V` | 在目标应用中粘贴 |
-| `Ctrl+F` | 在 Linux 和 Windows 历史窗口搜索内容摘要和设备名 |
+| `Ctrl+F` | 在 Linux 和 Windows 的菜单中搜索内容摘要和设备名 |
 | `Enter` | 在搜索框中复制第一条结果，仅当内容已在本机时生效 |
-| `Esc` | 在 Linux 和 Windows 历史窗口依次清空搜索、恢复全部分类、关闭窗口 |
+| `Esc` | 在 Linux 和 Windows 上依次清空搜索、恢复全部分类、收起菜单 |
 
 ## 从源码构建
 
@@ -98,7 +106,8 @@ Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘�
 ```sh
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo build --release --locked --manifest-path src-tauri/Cargo.toml
-src-tauri/target/release/syncwave --settings
+# --settings 和 --history 都展开同一菜单，后者聚焦搜索框
+src-tauri/target/release/syncwave --history
 
 # Linux：deb（默认）、rpm 或 all（两种包）
 scripts/package-linux.sh all
@@ -123,7 +132,7 @@ scripts/package-macos.sh
 - 局域网通过 mDNS（UDP 5353）发现设备，默认使用 TCP 41830 连接。请仅对可信网络放行。跨网络发现需要两台电脑均可运行 Tailscale CLI。重连优先直连上次成功的地址。
 - 双方确认 PIN 后建立配对。会话使用 X25519 和 HKDF，支持 AES-256-GCM 与 ChaCha20-Poly1305。传输完成后校验 SHA-256。
 - 新安装的数据目录分别为 `~/.local/share/syncwave/`、`%APPDATA%\syncwave\`、`~/Library/Application Support/SyncWave/`。请保护其中的 `identity.json`、`peers.json`、设置和历史。默认接收目录为 `~/SyncWave/received`。
-- 在「设置 → 文件接收」调整接收上限。`receive_limit_gb` 按 1024³ 字节计算，历史缓存由 `history_limit_mb` 单独控制。删除历史不会删除已下载的文件。
+- 调整接收上限时，先退出 SyncWave，修改数据目录下 `settings.json` 中的 `receive_limit_gb`，再重新启动。填入正整数，单位为 GiB（1024³ 字节），默认值为 5。历史缓存由 `history_limit_mb` 单独控制。删除历史不会删除已下载的文件。
 
 [详细配置、联调、性能测试与代码入口](./docs/DEVELOPMENT.zh-CN.md)
 

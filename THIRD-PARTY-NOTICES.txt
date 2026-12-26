@@ -1,11 +1,11 @@
-SyncWave 0.1.3 - Third-party notices
+SyncWave 0.1.4 - Third-party notices
 ===================================
 
 The following notices cover Cargo dependencies for supported desktop targets,
 including build and test dependencies. Some components are platform-specific.
 They retain their respective licenses. Where multiple licenses are offered as
 alternatives, the choice is not cumulative. Identical texts are grouped below.
-The project license is available at https://github.com/lhz3791/SyncWave/blob/v0.1.3/LICENSE
+The project license is available at https://github.com/lhz3791/SyncWave/blob/v0.1.4/LICENSE
 
 Source code: each URL below downloads the corresponding unmodified source
 archive. In particular the MPL-2.0 source of option-ext 0.2.0 is available at
@@ -275,8 +275,8 @@ percent-encoding 2.3.2  [MIT OR Apache-2.0]
   https://crates.io/api/v1/crates/percent-encoding/2.3.2/download
 petgraph 0.8.3  [MIT OR Apache-2.0]
   https://crates.io/api/v1/crates/petgraph/0.8.3/download
-pin-project-lite 0.2.17  [Apache-2.0 OR MIT]
-  https://crates.io/api/v1/crates/pin-project-lite/0.2.17/download
+pin-project-lite 0.2.19  [Apache-2.0 OR MIT]
+  https://crates.io/api/v1/crates/pin-project-lite/0.2.19/download
 pkcs8 0.10.2  [Apache-2.0 OR MIT]
   https://crates.io/api/v1/crates/pkcs8/0.10.2/download
 pkg-config 0.3.34  [MIT OR Apache-2.0]
@@ -321,14 +321,14 @@ scopeguard 1.2.0  [MIT OR Apache-2.0]
   https://crates.io/api/v1/crates/scopeguard/1.2.0/download
 semver 1.0.28  [MIT OR Apache-2.0]
   https://crates.io/api/v1/crates/semver/1.0.28/download
-serde 1.0.229  [MIT OR Apache-2.0]
-  https://crates.io/api/v1/crates/serde/1.0.229/download
-serde_core 1.0.229  [MIT OR Apache-2.0]
-  https://crates.io/api/v1/crates/serde_core/1.0.229/download
-serde_derive 1.0.229  [MIT OR Apache-2.0]
-  https://crates.io/api/v1/crates/serde_derive/1.0.229/download
-serde_json 1.0.154  [MIT OR Apache-2.0]
-  https://crates.io/api/v1/crates/serde_json/1.0.154/download
+serde 1.0.230  [MIT OR Apache-2.0]
+  https://crates.io/api/v1/crates/serde/1.0.230/download
+serde_core 1.0.230  [MIT OR Apache-2.0]
+  https://crates.io/api/v1/crates/serde_core/1.0.230/download
+serde_derive 1.0.230  [MIT OR Apache-2.0]
+  https://crates.io/api/v1/crates/serde_derive/1.0.230/download
+serde_json 1.0.157  [MIT OR Apache-2.0]
+  https://crates.io/api/v1/crates/serde_json/1.0.157/download
 serde_spanned 1.1.3  [MIT OR Apache-2.0]
   https://crates.io/api/v1/crates/serde_spanned/1.1.3/download
 sha2-asm 0.6.4  [MIT]
@@ -692,16 +692,16 @@ flume 0.12.0
 itoa 1.0.19
 linux-raw-sys 0.12.1
 once_cell 1.21.4
-pin-project-lite 0.2.17
+pin-project-lite 0.2.19
 proc-macro-crate 3.5.0
 proc-macro2 1.0.107
 quote 1.0.47
 rustix 1.1.6
 semver 1.0.28
-serde 1.0.229
-serde_core 1.0.229
-serde_derive 1.0.229
-serde_json 1.0.154
+serde 1.0.230
+serde_core 1.0.230
+serde_derive 1.0.230
+serde_json 1.0.157
 syn 2.0.119
 syn 3.0.10
 system-deps 9.0.1
@@ -1101,7 +1101,7 @@ half 2.7.1
 image 0.25.10
 miniz_oxide 0.8.9
 miniz_oxide 0.9.1
-pin-project-lite 0.2.17
+pin-project-lite 0.2.19
 
 Apache License
                            Version 2.0, January 2004
@@ -5082,10 +5082,10 @@ libc 0.2.191
 proc-macro2 1.0.107
 quote 1.0.47
 semver 1.0.28
-serde 1.0.229
-serde_core 1.0.229
-serde_derive 1.0.229
-serde_json 1.0.154
+serde 1.0.230
+serde_core 1.0.230
+serde_derive 1.0.230
+serde_json 1.0.157
 syn 2.0.119
 syn 3.0.10
 thiserror-impl 2.0.21
