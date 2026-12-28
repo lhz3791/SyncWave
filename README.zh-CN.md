@@ -29,16 +29,16 @@ SyncWave 常驻系统托盘。配对后的电脑通过局域网或 Tailscale 直
 
 ## 下载安装
 
-**[v0.1.6 · Windows 和 Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.6)** · [更新记录](./CHANGELOG.md)
+**[v0.1.7 · Windows 和 Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.7)** · [更新记录](./CHANGELOG.md)
 
 点击下表中的文件名即可下载。Linux 用户请在下载目录执行对应命令。
 
 | 平台 | 安装包 | 安装方式 |
 | --- | --- | --- |
-| Debian / Ubuntu · x64 | [`syncwave_0.1.6_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/syncwave_0.1.6_amd64.deb) | `sudo apt install ./syncwave_0.1.6_amd64.deb` |
-| Fedora · x64 | [`syncwave-0.1.6-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/syncwave-0.1.6-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.6-1.x86_64.rpm` |
-| Windows 10 / 11 · x64 | [`SyncWave_0.1.6_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/SyncWave_0.1.6_x64-setup.exe) | 双击安装，仅对当前用户生效 |
-| Windows 便携版 · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/SyncWave_portable.exe) | 直接运行 |
+| Debian / Ubuntu · x64 | [`syncwave_0.1.7_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.7/syncwave_0.1.7_amd64.deb) | `sudo apt install ./syncwave_0.1.7_amd64.deb` |
+| Fedora · x64 | [`syncwave-0.1.7-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.7/syncwave-0.1.7-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.7-1.x86_64.rpm` |
+| Windows 10 / 11 · x64 | [`SyncWave_0.1.7_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.7/SyncWave_0.1.7_x64-setup.exe) | 双击安装，仅对当前用户生效 |
+| Windows 便携版 · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.7/SyncWave_portable.exe) | 直接运行 |
 | macOS · Apple Silicon · v0.1.3 | [`SyncWave_0.1.3_arm64.dmg`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.3/SyncWave_0.1.3_arm64.dmg) | 将 SyncWave 拖入「应用程序」 |
 
 Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘。GNOME 用户可启用 AppIndicator 扩展。Wayland 剪贴板依赖合成器支持 data-control，否则会尝试 X11。每次启动时，SyncWave 根据系统语言选择界面语言。中文系统使用简体中文，其他情况默认使用英文。
@@ -72,6 +72,8 @@ Linux 需要 GTK 3、会话 D-Bus 和支持 StatusNotifierItem 的系统托盘�
 | 文本、链接、路径字符串 | 可直接粘贴。复制路径不会授予读取对应文件的权限。 |
 | 截图、图片内容 | 自动接收不超过 100 MiB 的原图。传输期间若有新的复制操作，旧图只进入历史。 |
 | 文件、文件夹，包括从文件管理器复制的图片文件 | 点击后才下载。接收目录默认上限 5 GiB，超限时拒绝新下载，不删除已有文件。 |
+
+**连续复制文件** — 从 v0.1.7 起，SyncWave 通过文件内容的 SHA-256 摘要判断是否重复。同名、同大小的文件只要内容不同就会同步。仅改名或修改时间戳不会触发再次同步。发送端需要完整读取文件，大文件和文件夹可能稍晚才会出现在接收端。
 
 **隐私与历史** — 只配对可信设备。传输过程加密，但本地历史和接收文件没有额外加密。**暂停同步仍会记录本机历史**，如需停止记录，请从托盘退出。历史最多 50 条，缓存默认上限 256 MiB。[安全说明](./SECURITY.md)
 

@@ -29,16 +29,16 @@ SyncWave runs in the system tray. Paired computers connect directly over a LAN o
 
 ## Download
 
-**[v0.1.6 for Windows and Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.6)** · [What changed](./CHANGELOG.md)
+**[v0.1.7 for Windows and Linux](https://github.com/lhz3791/SyncWave/releases/tag/v0.1.7)** · [What changed](./CHANGELOG.md)
 
 On Linux, run the install command from your download directory.
 
 | Platform | Package | Install |
 | --- | --- | --- |
-| Debian / Ubuntu · x64 | [`syncwave_0.1.6_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/syncwave_0.1.6_amd64.deb) | `sudo apt install ./syncwave_0.1.6_amd64.deb` |
-| Fedora · x64 | [`syncwave-0.1.6-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/syncwave-0.1.6-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.6-1.x86_64.rpm` |
-| Windows 10 / 11 · x64 | [`SyncWave_0.1.6_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/SyncWave_0.1.6_x64-setup.exe) | Run the per-user installer |
-| Windows portable · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.6/SyncWave_portable.exe) | Run directly |
+| Debian / Ubuntu · x64 | [`syncwave_0.1.7_amd64.deb`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.7/syncwave_0.1.7_amd64.deb) | `sudo apt install ./syncwave_0.1.7_amd64.deb` |
+| Fedora · x64 | [`syncwave-0.1.7-1.x86_64.rpm`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.7/syncwave-0.1.7-1.x86_64.rpm) | `sudo dnf install ./syncwave-0.1.7-1.x86_64.rpm` |
+| Windows 10 / 11 · x64 | [`SyncWave_0.1.7_x64-setup.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.7/SyncWave_0.1.7_x64-setup.exe) | Run the per-user installer |
+| Windows portable · x64 | [`SyncWave_portable.exe`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.7/SyncWave_portable.exe) | Run directly |
 | macOS · Apple Silicon · v0.1.3 | [`SyncWave_0.1.3_arm64.dmg`](https://github.com/lhz3791/SyncWave/releases/download/v0.1.3/SyncWave_0.1.3_arm64.dmg) | Drag SyncWave into Applications |
 
 Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, enable an AppIndicator extension. SyncWave uses data-control on Wayland and falls back to X11 when available. SyncWave reads the system language at each launch. Chinese locales use Simplified Chinese. All other locales default to English.
@@ -72,6 +72,8 @@ Linux needs GTK 3, a session D-Bus, and a StatusNotifierItem tray. On GNOME, ena
 | Text, a URL, or a path as text | Ready to paste. A path string never authorizes file access. |
 | A screenshot or image pixels | The image downloads automatically, up to 100 MiB. A slow image never replaces a newer copy. |
 | Files or folders, including image files copied in a file manager | Download only when requested. The default 5 GiB receive limit blocks new downloads rather than deleting existing files. |
+
+**Consecutive file copies** — Starting with v0.1.7, SyncWave compares SHA-256 hashes of file contents. A new file with the same name and size syncs if its contents differ. Renaming a file or changing its timestamp alone won’t trigger another sync. Large files and folders can take longer to appear because SyncWave reads them in full before announcing them.
 
 **Privacy** — Pair only trusted computers. The connection is encrypted, but local history and received files are not encrypted by SyncWave. **Pausing sync still records local history.** Quit from the tray to stop recording. History keeps up to 50 entries within a 256 MiB default cache budget. [Security policy](./SECURITY.md)
 

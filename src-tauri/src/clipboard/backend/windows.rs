@@ -10,7 +10,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::clipboard::backend::{Captured, ClipboardBackend};
-use crate::clipboard::model::{ClipContent, ClipFileInfo};
+use crate::clipboard::model::ClipContent;
 use crate::error::{AppError, AppResult};
 
 pub struct WindowsBackend {
@@ -40,15 +40,8 @@ impl ClipboardBackend for WindowsBackend {
         // 优先级：文件 > 图片 > 文本
         if let Some(files) = read_file_list() {
             if !files.is_empty() {
-                let infos: Vec<ClipFileInfo> = files
-                    .iter()
-                    .map(crate::clipboard::model::file_info_of)
-                    .collect();
-                let content = ClipContent::Files { files: infos };
-                return Ok(Some(Captured {
-                    fingerprint: crate::clipboard::model::fingerprint_content(&content),
-                    content,
-                }));
+                let content = ClipContent::from_paths(&files);
+                return Ok(Some(Captured::new(content)?));
             }
         }
 
@@ -68,20 +61,14 @@ impl ClipboardBackend for WindowsBackend {
                         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
                         .map_err(|e| AppError::clipboard(format!("PNG 编码: {e}")))?;
                     let content = ClipContent::Image { png, width: w, height: h };
-                    return Ok(Some(Captured {
-                        fingerprint: crate::clipboard::model::fingerprint_content(&content),
-                        content,
-                    }));
+                    return Ok(Some(Captured::new(content)?));
                 }
             }
 
             if let Ok(text) = clip.get_text() {
                 if !text.is_empty() {
                     let content = ClipContent::Text { text, html: None };
-                    return Ok(Some(Captured {
-                        fingerprint: crate::clipboard::model::fingerprint_content(&content),
-                        content,
-                    }));
+                    return Ok(Some(Captured::new(content)?));
                 }
             }
         }

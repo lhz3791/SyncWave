@@ -5,7 +5,7 @@ use objc2_app_kit::NSPasteboard;
 use std::path::PathBuf;
 
 use super::{Captured, ChangeTx, ClipboardBackend};
-use crate::clipboard::model::{file_info_of, fingerprint_content, ClipContent};
+use crate::clipboard::model::ClipContent;
 use crate::error::{AppError, AppResult};
 
 pub struct MacBackend {
@@ -43,9 +43,7 @@ impl ClipboardBackend for MacBackend {
         let clip = self.clipboard()?;
         let files = clip.get().file_list().unwrap_or_default();
         let content = if !files.is_empty() {
-            ClipContent::Files {
-                files: files.iter().map(file_info_of).collect(),
-            }
+            ClipContent::from_paths(&files)
         } else if let Ok(img) = clip.get_image() {
             let (width, height) = (img.width as u32, img.height as u32);
             let rgba = image::RgbaImage::from_raw(width, height, img.bytes.into_owned())
@@ -64,10 +62,7 @@ impl ClipboardBackend for MacBackend {
         } else {
             return Ok(None);
         };
-        Ok(Some(Captured {
-            fingerprint: fingerprint_content(&content),
-            content,
-        }))
+        Ok(Some(Captured::new(content)?))
     }
 
     fn apply_text(&mut self, text: &str, html: Option<&str>) -> AppResult<()> {

@@ -10,7 +10,7 @@ use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 
 use crate::clipboard::backend::{Captured, ClipboardBackend};
-use crate::clipboard::model::{ClipContent, ClipItem};
+use crate::clipboard::model::{fingerprint_content, ClipContent, ClipItem};
 
 /// 核心发往监视线程的命令
 pub enum ClipCmd {
@@ -202,20 +202,14 @@ fn apply_cmd(backend: &mut Box<dyn ClipboardBackend>, last_seen: &SharedFingerpr
             }
         }
         ClipCmd::ApplyFiles { paths } => {
-            let infos: Vec<_> = paths
-                .iter()
-                .map(|p| crate::clipboard::model::ClipFileInfo {
-                    path: p.clone(),
-                    name: p
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                    size: std::fs::metadata(p).map(|m| m.len()).unwrap_or(0),
-                })
-                .collect();
-            let fp = crate::clipboard::model::fingerprint_content(&ClipContent::Files { files: infos });
-            match backend.apply_files(&paths) {
-                Ok(()) => mark_seen(last_seen, fp),
+            let result = fingerprint_content(&ClipContent::from_paths(&paths))
+                .map_err(crate::error::AppError::from)
+                .and_then(|fp| {
+                    backend.apply_files_with_fingerprint(&paths, &fp)?;
+                    Ok(fp)
+                });
+            match result {
+                Ok(fp) => mark_seen(last_seen, fp),
                 Err(e) => log::warn!("写剪贴板(文件)失败: {e}"),
             }
         }
@@ -241,10 +235,7 @@ mod tests {
     impl ClipboardBackend for FakeBackend {
         fn capture(&mut self) -> crate::error::AppResult<Option<Captured>> {
             let guard = self.content.lock().unwrap();
-            Ok(guard.as_ref().map(|c| Captured {
-                fingerprint: crate::clipboard::model::fingerprint_content(c),
-                content: c.clone(),
-            }))
+            guard.clone().map(Captured::new).transpose()
         }
         fn apply_text(&mut self, t: &str, h: Option<&str>) -> crate::error::AppResult<()> {
             self.writes.fetch_add(1, Ordering::SeqCst);
@@ -405,6 +396,43 @@ mod tests {
         h.stop();
     }
 
+    #[test]
+    fn file_echo_and_renamed_copy_are_suppressed_but_rewrite_is_captured() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        std::fs::write(&a, b"one").unwrap();
+        std::fs::write(&b, b"one").unwrap();
+        let first = ClipContent::from_paths(std::slice::from_ref(&a));
+        let content = Arc::new(Mutex::new(Some(first)));
+        let mut backend: Box<dyn ClipboardBackend> = Box::new(FakeBackend {
+            content: content.clone(),
+            writes: Default::default(),
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let last_seen = SharedFingerprint::default();
+        apply_cmd(
+            &mut backend,
+            &last_seen,
+            ClipCmd::ApplyFiles { paths: vec![a] },
+        );
+        let (_, name) = tokio::sync::watch::channel("测试".to_string());
+        let mut capture = || capture_once(&mut backend, &tx, &last_seen, "aa", &name);
+        capture();
+        assert!(rx.is_empty());
+        *content.lock().unwrap() = Some(ClipContent::from_paths(std::slice::from_ref(&b)));
+        capture();
+        assert!(rx.is_empty());
+        std::fs::write(b, b"two").unwrap();
+        capture();
+        assert!(matches!(
+            rx.try_recv().unwrap().content,
+            ClipContent::Files { .. }
+        ));
+        capture();
+        assert!(rx.is_empty());
+    }
+
     #[tokio::test]
     async fn apply_suppresses_echo() {
         let mut h = Harness::start(None, 2000, Default::default(), true);
@@ -425,7 +453,7 @@ mod tests {
     #[tokio::test]
     async fn restart_keeps_last_fingerprint() {
         let content = text("v1");
-        let fp = crate::clipboard::model::fingerprint_content(&content);
+        let fp = fingerprint_content(&content).unwrap();
         let shared: SharedFingerprint = Arc::new(Mutex::new(Some(fp)));
         let mut h = Harness::start(Some(content), 2000, shared, false);
         h.expect_no_item(Duration::from_millis(150)).await;

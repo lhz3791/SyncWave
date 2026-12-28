@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::clipboard::backend::{Captured, ClipboardBackend};
-use crate::clipboard::model::{self, ClipContent, ClipFileInfo};
+use crate::clipboard::model::{fingerprint_content, ClipContent};
 use crate::error::{AppError, AppResult};
 
 // ---------------- 通用工具 ----------------
@@ -109,8 +109,6 @@ pub(crate) fn png_dimensions(png: &[u8]) -> (u32, u32) {
 pub struct CompositeBackend {
     wayland: Option<WlBackend>,
     x11: Option<X11Backend>,
-    last_wl_fp: Option<String>,
-    last_x11_fp: Option<String>,
 }
 
 impl CompositeBackend {
@@ -135,18 +133,11 @@ impl CompositeBackend {
                 None
             }
         };
-        Self {
-            wayland,
-            x11,
-            last_wl_fp: None,
-            last_x11_fp: None,
-        }
+        Self { wayland, x11 }
     }
 
     /// 把捕获到的内容写入两个后端的"已见"记录（应用远端内容后调用）
     fn mark_all_seen(&mut self, fp: &str) {
-        self.last_wl_fp = Some(fp.to_string());
-        self.last_x11_fp = Some(fp.to_string());
         if let Some(b) = self.wayland.as_mut() {
             b.last_fp = Some(fp.to_string());
         }
@@ -158,16 +149,11 @@ impl CompositeBackend {
 
 impl ClipboardBackend for CompositeBackend {
     fn capture(&mut self) -> AppResult<Option<Captured>> {
-        // Wayland 优先
+        // Wayland 优先，两个后端共用同一套内容指纹。
         if let Some(b) = self.wayland.as_mut() {
             if let Some(captured) = b.capture()? {
                 if Some(&captured.fingerprint) != b.last_fp.as_ref() {
-                    b.last_fp = Some(captured.fingerprint.clone());
-                    self.last_wl_fp = Some(captured.fingerprint.clone());
-                    self.last_x11_fp = Some(captured.fingerprint.clone());
-                    if let Some(x) = self.x11.as_mut() {
-                        x.last_fp = Some(captured.fingerprint.clone());
-                    }
+                    self.mark_all_seen(&captured.fingerprint);
                     return Ok(Some(captured));
                 }
             }
@@ -227,8 +213,11 @@ impl ClipboardBackend for CompositeBackend {
     }
 
     fn apply_files(&mut self, paths: &[PathBuf]) -> AppResult<()> {
-        let infos: Vec<ClipFileInfo> = paths.iter().map(model::file_info_of).collect();
-        let fp = crate::clipboard::model::fingerprint_content(&ClipContent::Files { files: infos });
+        let fp = fingerprint_content(&ClipContent::from_paths(paths))?;
+        self.apply_files_with_fingerprint(paths, &fp)
+    }
+
+    fn apply_files_with_fingerprint(&mut self, paths: &[PathBuf], fp: &str) -> AppResult<()> {
         let mut ok = false;
         if let Some(b) = self.wayland.as_mut() {
             if b.apply_files(paths).is_ok() {
@@ -241,7 +230,7 @@ impl ClipboardBackend for CompositeBackend {
             }
         }
         if ok {
-            self.mark_all_seen(&fp);
+            self.mark_all_seen(fp);
             Ok(())
         } else {
             Err(AppError::clipboard("所有剪贴板后端写入失败"))
@@ -333,12 +322,8 @@ impl ClipboardBackend for WlBackend {
             if let Some(data) = Self::read_mime("text/uri-list")? {
                 let paths = uri_list_to_paths(&data);
                 if !paths.is_empty() {
-                    let files: Vec<ClipFileInfo> = paths.iter().map(model::file_info_of).collect();
-                    let content = ClipContent::Files { files };
-                    return Ok(Some(Captured {
-                        fingerprint: crate::clipboard::model::fingerprint_content(&content),
-                        content,
-                    }));
+                    let content = ClipContent::from_paths(&paths);
+                    return Ok(Some(Captured::new(content)?));
                 }
             }
         }
@@ -350,10 +335,7 @@ impl ClipboardBackend for WlBackend {
                     if let Some(png) = to_png(data, mime)? {
                         let (w, h) = png_dimensions(&png);
                         let content = ClipContent::Image { png, width: w, height: h };
-                        return Ok(Some(Captured {
-                            fingerprint: crate::clipboard::model::fingerprint_content(&content),
-                            content,
-                        }));
+                        return Ok(Some(Captured::new(content)?));
                     }
                 }
             }
@@ -369,10 +351,7 @@ impl ClipboardBackend for WlBackend {
                 None
             };
             let content = ClipContent::Text { text, html };
-            return Ok(Some(Captured {
-                fingerprint: crate::clipboard::model::fingerprint_content(&content),
-                content,
-            }));
+            return Ok(Some(Captured::new(content)?));
         }
         Ok(None)
     }
@@ -530,12 +509,8 @@ impl ClipboardBackend for X11Backend {
             if let Some(data) = self.try_load("text/uri-list") {
                 let paths = uri_list_to_paths(&data);
                 if !paths.is_empty() {
-                    let files: Vec<ClipFileInfo> = paths.iter().map(model::file_info_of).collect();
-                    let content = ClipContent::Files { files };
-                    return Ok(Some(Captured {
-                        fingerprint: crate::clipboard::model::fingerprint_content(&content),
-                        content,
-                    }));
+                    let content = ClipContent::from_paths(&paths);
+                    return Ok(Some(Captured::new(content)?));
                 }
             }
         }
@@ -559,10 +534,7 @@ impl ClipboardBackend for X11Backend {
                         width: w,
                         height: h,
                     };
-                    return Ok(Some(Captured {
-                        fingerprint: crate::clipboard::model::fingerprint_content(&content),
-                        content,
-                    }));
+                    return Ok(Some(Captured::new(content)?));
                 }
             }
         }
@@ -584,10 +556,7 @@ impl ClipboardBackend for X11Backend {
                     None
                 };
                 let content = ClipContent::Text { text, html };
-                return Ok(Some(Captured {
-                    fingerprint: crate::clipboard::model::fingerprint_content(&content),
-                    content,
-                }));
+                return Ok(Some(Captured::new(content)?));
             }
         }
         Ok(None)

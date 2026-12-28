@@ -1,6 +1,7 @@
 // 剪贴板后端抽象与平台装配
 use std::path::PathBuf;
 
+use crate::clipboard::model::{fingerprint_content, ClipContent};
 use crate::error::AppResult;
 
 #[cfg(target_os = "linux")]
@@ -16,7 +17,17 @@ pub mod windows;
 #[derive(Debug, Clone)]
 pub struct Captured {
     pub fingerprint: String,
-    pub content: crate::clipboard::model::ClipContent,
+    pub content: ClipContent,
+}
+
+impl Captured {
+    pub(super) fn new(content: ClipContent) -> AppResult<Self> {
+        let fingerprint = fingerprint_content(&content)?;
+        Ok(Self {
+            fingerprint,
+            content,
+        })
+    }
 }
 
 /// 平台剪贴板后端（阻塞式，运行在专用线程）
@@ -25,6 +36,10 @@ pub trait ClipboardBackend: Send {
     fn apply_text(&mut self, text: &str, html: Option<&str>) -> AppResult<()>;
     fn apply_image(&mut self, png: &[u8]) -> AppResult<()>;
     fn apply_files(&mut self, paths: &[PathBuf]) -> AppResult<()>;
+    /// 监视线程已计算文件指纹，组合后端可复用它抑制回环，避免再次读文件。
+    fn apply_files_with_fingerprint(&mut self, paths: &[PathBuf], _fp: &str) -> AppResult<()> {
+        self.apply_files(paths)
+    }
     /// 后端名称（日志用）
     fn name(&self) -> &'static str;
 }
